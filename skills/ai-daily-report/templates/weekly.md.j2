@@ -1,0 +1,112 @@
+# AI 周报
+
+周期 {{ report.week_start }} ~ {{ report.week_end }}
+
+{% if "themes" in view.section_map %}
+{% set sec = view.section_map["themes"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for t in report.weekly_themes %}
+### {{ t.theme }}
+
+{{ t.synthesis }}
+
+{% for ev in t.key_events %}
+- {{ ev }}
+{% endfor %}
+
+{% endfor %}
+{% endif %}
+{% if "models" in view.section_map %}
+{% set sec = view.section_map["models"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for m in view.models_update %}
+【{{ m.tier_label }}】
+
+### {{ m.headline }}
+
+{{ m.changes }}
+
+**路由与选型影响：** {{ m.routing_implication }}
+
+来源：{% for s in m.sources %}[{{ s.date }} {{ s.title }}]({{ s.url }}){% if not loop.last %} · {% endif %}{% endfor %}{{ "" }}
+
+---
+
+{% endfor %}
+{% endif %}
+{% if "agents" in view.section_map %}
+{% set sec = view.section_map["agents"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for tr in view.active_tracks %}
+### {{ tr.label }}
+
+{% if tr.headline_trend %}
+{{ tr.headline_trend }}
+
+{% endif %}
+{% for u in tr.updates %}
+#### {{ u.product }}（{{ u.date }}）
+
+{{ u.what_happened }}
+
+**启示：** {{ u.takeaway }}
+
+来源：[查看原文]({{ u.url }})
+
+---
+
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% if "deep_reads" in view.section_map %}
+{% set sec = view.section_map["deep_reads"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for dr in view.deep_reads %}
+【{{ applicability_labels[dr.applicability] }}】
+
+### {{ dr.title }}
+
+{{ dr.summary }}
+
+**工程借鉴：** {{ dr.engineering_takeaway }}
+
+来源：[{{ dr.source_name }}]({{ dr.url }})
+
+---
+
+{% endfor %}
+{% endif %}
+{% if "focus" in view.section_map %}
+{% set sec = view.section_map["focus"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% if view.risks %}
+### 风险与合规动态
+
+{% for r in view.risks %}
+#### {{ r.title }}（{{ r.date }}）
+
+{{ r.impact }}
+
+来源：[查看原文]({{ r.url }})
+
+---
+
+{% endfor %}
+{% endif %}
+{% if view.next_actions %}
+### 下周可试动作
+
+{% for act in view.next_actions %}
+- 【{{ action_kind_labels[act.kind] }}】**{{ act.title }}**：{{ act.detail }}
+{% endfor %}
+
+{% endif %}
+{% endif %}
+纳入日报：{{ report.source_days.used | join('，') }}{% if report.source_days.fallback_md %}（Markdown 回退：{{ report.source_days.fallback_md | join('，') }}）{% endif %}{% if report.source_days.missing %} ｜ 缺失日：{{ report.source_days.missing | join('，') }}{% endif %}
+
+覆盖说明：{{ report.coverage_note }}

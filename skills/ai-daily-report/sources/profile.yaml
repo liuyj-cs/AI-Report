@@ -1,81 +1,20 @@
-# 读者画像：AI 编辑做相关性与决策影响判断的输入。
-# roles 是长期角色；decisions_in_flight 是在途决策（radar 按它分组）；
-# practice_focus 锚定 agent_ecosystem 的相关性判断。过期决策应删除或归档。
+# AIReport v2.0 读者画像：用于内容取舍、赛道归属与产品启示判断。
 
-roles:
-  - id: coding_agent_selection
-    description: 公司 coding agent 方案选型负责人
-  - id: workplace_ai_enablement
-    description: 公司非技术人员 AI Agent 方案负责人
-  - id: ai_coding_adoption_lead
-    description: 技术总监，负责团队 AI coding 推进与最佳实践沉淀
-  - id: agent_power_user
-    description: 开发工程师，深度使用 Claude Code / Codex
+focus_axes:
+  - id: model_and_routing
+    name: 前沿模型与算力路由
+    description: 关注主力模型（OpenAI / Anthropic / Google / DeepSeek / Qwen / Kimi / GLM / 混元等）的真实能力突破、编码/Agent 基准、API 价格变化、上下文与工具调用稳定性，以及影响国内可用性与合规的出口/数据规则。
+  - id: agent_products_and_platform
+    name: Agent 产品与工程底座演进
+    description: 关注团队协作与云端异步 Agent、Super Agent 长任务工作台、Personal Agent 个人持续助手、编程与研发 Agent 的产品机制迭代，以及云沙箱、团队/个人记忆、MCP/A2A 与可观测性等工程底座。
 
-decisions_in_flight:
-  - name: coding-agent-2026H2
-    description: 公司 coding agent 选型
-    candidates: [Claude Code, Codex, Cursor, GitHub Copilot]
-    criteria: [企业管控/SSO/审计, 定价与席位, 模型路由灵活性, CN 可用性]
-  - name: workplace-ai
-    description: 非技术员工 AI agent 方案
-    candidates: [Microsoft 365 Copilot, ChatGPT Enterprise, 飞书/钉钉 AI]
-    criteria: [非技术上手成本, 数据合规, 部署形态]
+priority_questions:
+  - 多人协作如何解决同一会话上下文延续、运行态共享、凭据隔离与权限边界？
+  - 团队资产如何沉淀与交接（人走资产留、Skill 共享、额度共池与成本归集）？
+  - 云端异步与长任务如何处理环境生命周期、断线恢复、人工接管与交付验收？
+  - 商业模式与开源边界如何演化（按席位 vs 共池积分 vs 云机按秒计费，开源许可限制与闭源化）？
+  - 模型与工具在真实复杂任务上的性价比、幻觉/退步反例与可迁移性如何？
 
-practice_focus:
-  - 团队级 agent 工作流（code review / 测试 / CI 集成 / 多 agent 编排）
-  - Claude Code / Codex 的 skills、插件、MCP 生态
-  - AI coding 推广度量与治理（采纳率、效率度量、权限管控）
-  - 通用 Agent 与垂直 Agent 在同一任务上的交付质量、接管次数和总成本
-  - 产品、客服、销售、财务工作流与跨职能 Agent 协作
-
-# 访谈关注对象：interview 轨道的发现参数化输入。seeds 是种子，AI 可顺名追人/追新职位。
-interview_watchlist:
-  - id: anthropic_leadership
-    org: Anthropic
-    seeds: [Dario Amodei, Daniela Amodei, Jared Kaplan, Tom Brown, Chris Olah]
-  - id: openai_leadership
-    org: OpenAI
-    seeds: [Sam Altman, Greg Brockman]
-  - id: product_eng_leads
-    org: Anthropic/OpenAI
-    note: Claude Code / Codex / ChatGPT / API 产品线工程与产品负责人（如 Fiona Fung）
-  - id: frontier_lab_others
-    org: DeepMind 等
-    note: DeepMind（Demis Hassabis 等）+ 头部 coding agent 产品负责人（Cursor / GitHub 等）
-
-# 任务矩阵用于补漏和解释相关性，不是固定入选名单或厂商排名。
-agent_task_coverage:
-  - task: 研究、检索与资料整理
-    sources: [ChatGPT Release Notes, ChatGPT Enterprise Release Notes, Claude Release Notes, Google Workspace Updates]
-    questions: [可追溯来源, 持续任务, 导出结果]
-  - task: 文档、演示、表格与数据工作
-    sources: [Microsoft 365 Copilot Release Notes, Claude Release Notes, 飞书更新日志, 钉钉悟空更新日志]
-    questions: [支持的操作与格式, 数据权限, 协作交付物]
-  - task: 浏览器与桌面执行
-    sources: [ChatGPT Enterprise Release Notes, Claude Release Notes, 钉钉悟空更新日志]
-    questions: [读写边界, 人工接管, 失败恢复, 适用系统]
-  - task: 企业跨系统工作流
-    sources: [Microsoft 365 Copilot Release Notes, Google Workspace Updates, 飞书更新日志, 钉钉悟空更新日志]
-    questions: [执行身份, 连接器, 写入对象, 任务闭环]
-  - task: 部署与组织管理
-    sources: [ChatGPT Enterprise Release Notes, Microsoft 365 Copilot Release Notes, Claude Release Notes]
-    questions: [套餐与区域, 审计, 管理员控制, 数据边界]
-  - task: 开放发现
-    sources: [General Agent Search Queries, Vertical Agent Search Queries, High-Signal Media Discovery]
-    questions: [新对象, 官方补证, 对目标任务的实际价值]
-  - task: 软件研发与交付
-    sources: [OpenAI Codex, Anthropic Claude Code, Cursor, Devin Release Notes, Vertical Agent Search Queries]
-    questions: [代码与测试质量, 合并前验收, 自主执行边界, 人工接管成本]
-  - task: 产品管理与需求协作
-    sources: [ChatPRD Product Releases, Vertical Agent Search Queries]
-    questions: [需求上下文, 可追溯性, 原型与任务交接, 业务验收]
-  - task: 客服与服务运营
-    sources: [Fin Product Updates, Vertical Agent Search Queries]
-    questions: [解决率定义, 转人工, 工单系统写入, 单次成功成本]
-  - task: 销售营销与财务及行业任务
-    sources: [Vertical Agent Search Queries, High-Signal Media Discovery]
-    questions: [业务系统集成, 专业准确性, 结果验收, 国内与海外可用性]
-  - task: Agent 团队管理与跨任务平台
-    sources: [Kortix, Multica Changelog, Agent Ecosystem Discovery]
-    questions: [任务分配, 持续执行, 失败恢复, 权限隔离, 是否只是底层能力]
+exclude_noise:
+  - 与模型能力或 Agent 平台机制无关的纯垂直行业新闻（医疗临床、法律文书、供应链、本地生活/宠物预约等），除非其交互或架构具有通用产品借鉴意义。
+  - 缺乏版本增量、无实际能力/可用性变化的产品宣传稿、老版本翻炒、纯社区口水帖与无实质影响的常规小补丁。

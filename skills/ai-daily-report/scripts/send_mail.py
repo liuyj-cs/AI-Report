@@ -119,7 +119,7 @@ def main() -> int:
     parser.add_argument("--env", type=Path, default=Path(".env"))
     parser.add_argument("--to", help="Override recipients (comma-separated).")
     parser.add_argument("--state-dir", type=Path, help="Cache directory containing send_state.json.")
-    parser.add_argument("--state-key", help="Stable delivery key: daily, weekly, deep_dive:slug, interview:slug.")
+    parser.add_argument("--state-key", help="Stable delivery key: daily or weekly.")
     parser.add_argument("--dry-run", action="store_true", help="Build without contacting SMTP or writing send state.")
     args = parser.parse_args()
     if not args.dry_run and (args.state_dir is None or not args.state_key):

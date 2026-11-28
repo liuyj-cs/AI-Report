@@ -4,12 +4,14 @@
 # Cache & generated reports
 cache/
 reports/daily/*.html
+reports/daily/*.md
+reports/daily/*.json
 reports/weekly/*.html
-reports/deep_dives/*.html
-reports/interviews/*.html
-reports/reviews/
+reports/weekly/*.md
+reports/weekly/*.json
 reports/dingtalk/
 output/
+.playwright-cli/
 
 # Python
 __pycache__/
@@ -19,11 +21,8 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Tests output
+# Tests & worktrees
 skills/ai-daily-report/tests/output/
-
-# Internal planning/spec docs (not for upload)
-docs/superpowers/
 .worktrees/
 
 # OS

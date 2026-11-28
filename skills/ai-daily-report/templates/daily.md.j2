@@ -1,0 +1,157 @@
+# AI 晨报
+
+{{ report.date }} · 窗口 {{ report.window.start[:16].replace('T', ' ') }} ~ {{ report.window.end[:16].replace('T', ' ') }}
+
+## 今日核心判断
+
+{% for h in report.highlights %}
+- **{{ h.point }}**：{{ h.detail }}{% if h.ref_url %}（[原文]({{ h.ref_url }})）{% endif %}
+
+{% endfor %}
+{% if view.all_empty %}
+## 一、今日动态
+
+本窗口未确认符合收录标准的重大模型或 Agent 变更。
+{% endif %}
+
+{% if "models" in view.section_map %}
+{% set sec = view.section_map["models"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for item in view.model_items %}
+【{{ item.vendor }} · {{ region_labels[item.region] }}】【{{ stage_labels[item.release_stage] }}】
+
+### {{ item.title }}
+
+{{ item.summary }}
+
+**判断：** {{ item.takeaway }}
+
+{% if item.benchmarks %}
+#### 核心评测与定价对照
+
+口径：{{ item.benchmarks.conditions }}{% if item.benchmarks.pricing %} ｜ 定价：{{ item.benchmarks.pricing }}{% endif %}
+
+| 评测项目 | 测什么 | 本模型 | 关键对照 | 备注 |
+| --- | --- | --- | --- | --- |
+{% for row in item.benchmarks.rows %}
+| {{ row.metric | replace("|", "\\|") }} | {{ row.what_it_tests | replace("|", "\\|") }} | **{{ format_metric(row.score, row.unit) | replace("|", "\\|") }}** | {{ row.comparators | replace("|", "\\|") }} | {{ (row.note | default("—", true)) | replace("|", "\\|") }} |
+{% endfor %}
+
+{% endif %}
+来源：[{{ item.source_name }}]({{ item.source_url }})
+
+---
+
+{% endfor %}
+{% if view.market_deltas %}
+### 硬数据与算力定价变化
+
+{% for d in view.market_deltas %}
+- **{{ d.source }} · {{ d.subject }}**（{{ d.metric }}）：{% if d.kind == "delta" %}{{ format_metric(d.old_value, d.unit) }} → {{ format_metric(d.new_value, d.unit) }}{% if d.change_pct is defined and d.change_pct is not none %}（{{ "%+.2f"|format(d.change_pct) }}%）{% endif %} · 基线 {{ d.prev_date }} → {{ d.curr_date }}{% else %}当前 {{ format_metric(d.new_value, d.unit) }}（{{ d.curr_date }} 快照）{% endif %}{% if d.note %} · {{ d.note }}{% endif %}{% if d.source_url %} · [来源]({{ d.source_url }}){% endif %}
+
+{% endfor %}
+{% endif %}
+{% endif %}
+{% if "agents" in view.section_map %}
+{% set sec = view.section_map["agents"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for track in view.active_tracks %}
+### {{ track.label }}
+
+{% for item in track["items"] %}
+【{{ item.product }}】【{{ stage_labels[item.release_stage] }}】{% if item.importance == "watch" %}【观察】{% endif %}
+
+#### {{ item.title }}
+
+{{ item.summary }}
+
+**启示：** {{ item.takeaway }}
+
+来源：[{{ item.source_name }}]({{ item.source_url }})
+
+---
+
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% if "infra" in view.section_map %}
+{% set sec = view.section_map["infra"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for item in view.infra_items %}
+【{{ infra_cat_labels[item.category] }}】{% if item.repo_slug %}【{{ item.repo_slug }}】{% endif %}
+
+### {{ item.title }}
+
+{{ item.summary }}{% if item.stats_note %}（{{ item.stats_note }}）{% endif %}
+
+**启发：** {{ item.takeaway }}
+
+来源：[{{ item.source_name }}]({{ item.source_url }})
+
+---
+
+{% endfor %}
+{% endif %}
+{% if "signals" in view.section_map %}
+{% set sec = view.section_map["signals"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% if view.policy_items %}
+### 政策与安全风险
+
+{% for item in view.policy_items %}
+【{{ policy_kind_labels[item.kind] }}】【{{ item.status }}】
+
+#### {{ item.title }}
+
+{{ item.impact }}
+
+来源：[{{ item.source_name }}]({{ item.source_url }})
+
+---
+
+{% endfor %}
+{% endif %}
+{% if view.interview_items %}
+### 负责人访谈精选
+
+{% for item in view.interview_items %}
+#### {{ item.person }}（{{ item.org }}）· {{ item.title }}
+
+{% for v in item.core_views %}
+- {{ v }}
+{% endfor %}
+
+来源：[{{ item.source_name }}]({{ item.source_url }})
+
+---
+
+{% endfor %}
+{% endif %}
+{% if view.action_items %}
+### 产品启示与可试动作
+
+{% for act in view.action_items %}
+- 【{{ action_kind_labels[act.kind] }}】**{{ act.title }}**：{{ act.detail }}
+{% endfor %}
+
+{% endif %}
+{% endif %}
+{% if view.watchlist %}
+## 附、待核实线索
+
+{% for w in view.watchlist %}
+### {{ w.title }}
+
+{{ w.summary }}（缺口：{{ w.missing_evidence }}）
+
+来源：[{{ w.source_name }}]({{ w.source_url }})
+
+---
+
+{% endfor %}
+{% endif %}
+覆盖说明：{{ report.coverage_note }}

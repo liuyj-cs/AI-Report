@@ -1,665 +1,323 @@
-{% set new_editorial = report.version in ["1.2", "1.3"] %}
-{% set agent_taxonomy = report.version == "1.3" %}
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>AI 日报 · {{ report.date }}</title>
+<title>AI 晨报 · {{ report.date }}</title>
 <style>
   :root {
     --bg: #ffffff;
-    --fg: #1f2328;
-    --muted: #656d76;
-    --accent: #0969da;
-    --accent-soft: #f0f7ff;
-    --card: #ffffff;
-    --border: #d0d7de;
-    --badge-us-bg: #ddf4ff;
-    --badge-us-fg: #0969da;
-    --badge-cn-bg: #ffebe9;
-    --badge-cn-fg: #cf222e;
-    --warn: #9a6700;
-    --warn-bg: #fff8c5;
+    --surface: #f8fafc;
+    --fg: #0f172a;
+    --muted: #64748b;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --border: #e2e8f0;
+    --tag-bg: #f1f5f9;
+    --tag-fg: #334155;
+    --warn-bg: #fef3c7;
+    --warn-fg: #92400e;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0d1117;
-      --fg: #e6edf3;
-      --muted: #848d97;
-      --accent: #4493f8;
-      --accent-soft: #0d1b2a;
-      --card: #161b22;
-      --border: #30363d;
-      --badge-us-bg: #0d2d52;
-      --badge-us-fg: #79c0ff;
-      --badge-cn-bg: #4a0e0e;
-      --badge-cn-fg: #ff7b72;
-      --warn: #d29922;
-      --warn-bg: #3d2e00;
+      --bg: #0b1120;
+      --surface: #111827;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: #172554;
+      --border: #1e293b;
+      --tag-bg: #1e293b;
+      --tag-fg: #cbd5e1;
+      --warn-bg: #451a03;
+      --warn-fg: #fcd34d;
     }
   }
+  * { box-sizing: border-box; }
   body {
     font-family: -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
-    font-size: 17px;
-    line-height: 1.75;
+    font-size: 16px;
+    line-height: 1.7;
     color: var(--fg);
     background: var(--bg);
     margin: 0;
-    padding: 16px;
+    padding: 18px 16px 40px;
   }
   .container { max-width: 680px; margin: 0 auto; }
-  h1 { font-size: 28px; margin: 0 0 4px; }
-  h2 { font-size: 22px; margin: 32px 0 12px; padding-top: 8px; }
-  h3 { font-size: 18px; margin: 16px 0 8px; }
-  h4 { font-size: 17px; margin: 20px 0 8px; }
-  h5 { font-size: 15px; margin: 16px 0 6px; color: var(--muted); }
-  .meta { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
-  .toc { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin-bottom: 24px; }
-  .toc ul { margin: 0; padding-left: 20px; }
-  .toc a { color: var(--accent); text-decoration: none; display: inline-block; min-height: 32px; line-height: 32px; }
-  .card { border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 14px; margin-bottom: 12px; position: relative; }
-  .card .headline { font-size: 18px; font-weight: 600; margin: 6px 0; }
-  .card .summary { color: var(--fg); margin: 6px 0; }
-  .card .impact { color: var(--accent); margin: 8px 0; font-size: 15px; }
-  .card .source { color: var(--muted); font-size: 14px; margin-top: 10px; }
-  .card .source a { color: var(--accent); text-decoration: none; display: inline-block; min-height: 44px; line-height: 44px; }
-  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 500; margin-right: 6px; }
-  .badge-us { background: var(--badge-us-bg); color: var(--badge-us-fg); }
-  .badge-cn { background: var(--badge-cn-bg); color: var(--badge-cn-fg); }
-  .badge-tier { background: var(--accent-soft); color: var(--accent); }
-  .badge-tier-core { background: #dafbe1; color: #1a7f37; }
-  .badge-tier-watch { background: #fff8c5; color: #9a6700; }
-  .badge-warn { background: var(--warn-bg); color: var(--warn); position: absolute; top: 10px; right: 10px; }
-  .badge-stage-ga { background: #dafbe1; color: #1a7f37; }
-  .badge-stage-beta { background: #fff8c5; color: #9a6700; }
-  .badge-stage-preview { background: #fff8c5; color: #9a6700; }
-  .badge-stage-announced { background: var(--accent-soft); color: var(--accent); }
-  .badge-stage-rumor { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
-  @media (prefers-color-scheme: dark) {
-    .badge-stage-ga { background: #0d3320; color: #56d364; }
-    .badge-stage-beta, .badge-stage-preview { background: #3d2e00; color: #d29922; }
+  header { margin-bottom: 20px; }
+  h1 { font-size: 26px; font-weight: 700; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .meta { color: var(--muted); font-size: 13px; }
+  h2 { font-size: 20px; font-weight: 700; margin: 30px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 17px; font-weight: 600; margin: 18px 0 8px; }
+  h4 { font-size: 16px; font-weight: 600; margin: 12px 0 6px; }
+  p { margin: 6px 0; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .highlights {
+    background: var(--accent-soft);
+    border-left: 3px solid var(--accent);
+    border-radius: 0 8px 8px 0;
+    padding: 14px 18px;
+    margin: 16px 0 22px;
   }
-  .badge-broad { background: var(--warn-bg); color: var(--warn); }
-  .evidence { border-left: 3px solid var(--border); margin: 10px 0 4px; padding: 4px 12px; color: var(--muted); font-style: italic; font-size: 14px; }
-  .deep-dive { border-left: 3px solid var(--accent); padding: 12px 14px; background: var(--accent-soft); border-radius: 0 8px 8px 0; margin: 12px 0; }
-  .deep-dive .title { font-weight: 600; margin-bottom: 8px; }
-  .action-items { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
-  .action-item { margin-bottom: 14px; }
-  .action-item:last-child { margin-bottom: 0; }
-  .action-item .head { font-weight: 600; margin-bottom: 4px; }
-  .action-item .rationale { color: var(--muted); font-size: 14px; }
-  .unverified { color: var(--muted); font-size: 15px; }
-  .unverified .card { border-style: dashed; }
-  footer { margin-top: 32px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--border); padding-top: 16px; }
-  footer details { margin-bottom: 12px; }
-  footer summary { cursor: pointer; min-height: 44px; line-height: 44px; }
-  .heat { color: var(--warn); font-size: 13px; margin-top: 4px; }
-  a { color: var(--accent); }
-  .market-signals { border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
-  .market-signals h3 { margin: 10px 0 6px; font-size: 16px; }
-  .signal-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 0; border-bottom: 1px dotted var(--border); font-size: 15px; }
-  .signal-row:last-child { border-bottom: none; }
-  .signal-row .vendor { font-weight: 600; }
-  .signal-row .model { color: var(--muted); }
-  .signal-row .delta-up { color: #1a7f37; font-weight: 600; }
-  .signal-row .delta-down { color: #cf222e; font-weight: 600; }
-  .signal-row .delta-flat { color: var(--muted); }
-  .capability-gap { padding: 6px 0; font-size: 15px; }
-  .capability-gap::before { content: "• "; color: var(--accent); font-weight: 700; }
-  .pattern-card { border-left: 4px solid #8250df; background: var(--card); border: 1px solid var(--border); padding: 14px; border-radius: 0 8px 8px 0; margin-bottom: 12px; }
-  .pattern-card .theme { font-weight: 600; font-size: 17px; margin-bottom: 6px; }
-  .pattern-card .refs { font-size: 13px; color: var(--muted); margin: 6px 0; }
-  .pattern-card .refs a { color: var(--accent); text-decoration: none; }
-  .pattern-card .interp { font-size: 15px; margin-top: 6px; }
-  .experiment-card { border: 1px solid var(--border); border-left: 4px solid #bf8700; background: var(--card); padding: 14px; border-radius: 0 8px 8px 0; margin-bottom: 12px; }
-  .experiment-card .title { font-weight: 600; font-size: 17px; margin-bottom: 4px; }
-  .experiment-card .hypothesis { color: var(--muted); font-size: 14px; margin-bottom: 8px; }
-  .experiment-card ol.steps { padding-left: 22px; margin: 6px 0; }
-  .experiment-card ol.steps li { margin: 2px 0; }
-  .experiment-card .meta-line { font-size: 13px; color: var(--muted); margin-top: 8px; }
-  .experiment-card .meta-line .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
-  .action-item .estimate { color: var(--muted); font-size: 13px; margin-top: 4px; }
-  .badge-rec-patch      { background: #eaeef2; color: #57606a; }
-  .badge-rec-experiment { background: #fff8c5; color: #9a6700; }
-  .badge-rec-adopt      { background: #dafbe1; color: #1a7f37; }
-  .badge-rec-migrate    { background: #ffebe9; color: #cf222e; }
-  .badge-rec-monitor    { background: var(--accent-soft); color: var(--accent); }
-  .badge-rec-hire       { background: #fbefff; color: #8250df; }
-  .badge-horizon        { background: transparent; color: var(--muted); border: 1px solid var(--border); }
-  .badge-major { background: #ffebe9; color: #cf222e; font-weight: 600; }
-  .badge-tracking { background: #fbefff; color: #8250df; }
-  .major-expanded { border: 2px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 14px; margin: 12px 0; font-size: 15px; }
-  .major-expanded .row { margin: 6px 0; }
-  .major-expanded .row .label { font-weight: 600; }
-  .major-expanded ul.open-questions { margin: 4px 0 0; padding-left: 22px; }
-  .radar-group { border: 1px solid var(--border); border-left: 4px solid #1a7f37; background: var(--card); padding: 14px; border-radius: 0 8px 8px 0; margin-bottom: 12px; }
-  .radar-group .decision-name { font-weight: 600; font-size: 16px; margin-bottom: 6px; }
-  .radar-item { padding: 4px 0; font-size: 15px; }
-  .radar-item .refs { font-size: 13px; color: var(--muted); }
-  .badge-eco-trending_repo { background: #fff8c5; color: #9a6700; }
-  .badge-eco-skill_plugin  { background: #dafbe1; color: #1a7f37; }
-  .badge-eco-practice_case { background: #ddf4ff; color: #0969da; }
-  .badge-eco-tool_release  { background: #fbefff; color: #8250df; }
-  .badge-method-paradigm_shift { background: #fbefff; color: #8250df; }
-  .badge-method-framework_tool { background: #dafbe1; color: #1a7f37; }
-  .badge-method-practice_pattern { background: #ddf4ff; color: #0969da; }
-  .eco-meta { color: var(--muted); font-size: 14px; margin-top: 4px; }
-  .reading-guide { background: var(--accent-soft); border-radius: 8px; padding: 14px 18px; margin: 20px 0; }
-  .reading-guide ul { padding-left: 20px; margin: 8px 0; }
-  .reading-guide li { margin: 8px 0; }
-  .reading-guide h2 { margin: 0 0 8px; padding: 0; }
-  .assessment { margin: 18px 0; font-size: 15px; overflow-wrap: anywhere; }
-  .assessment .verdict { border-left: 3px solid var(--accent); padding-left: 12px; }
-  .assessment table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
-  .assessment th, .assessment td { padding: 9px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-  .assessment th { background: var(--accent-soft); }
-  .assessment .detail { color: var(--muted); font-size: 13px; }
-  .assessment .score { font-size: 19px; font-weight: 700; }
-  .assessment ul { padding-left: 20px; }
-  @media (prefers-color-scheme: dark) {
-    .badge-rec-patch      { background: #21262d; color: #8b949e; }
-    .badge-rec-adopt      { background: #0d3320; color: #56d364; }
-    .badge-rec-migrate    { background: #4a0e0e; color: #ff7b72; }
-    .badge-rec-experiment { background: #3d2e00; color: #d29922; }
-    .badge-rec-hire       { background: #2d1b3e; color: #d2a8ff; }
-    .badge-tier-core      { background: #0d3320; color: #56d364; }
-    .badge-tier-watch     { background: #3d2e00; color: #d29922; }
-    .badge-major          { background: #4a0e0e; color: #ff7b72; }
-    .badge-tracking       { background: #2d1b3e; color: #d2a8ff; }
+  .highlights h2 { margin: 0 0 8px; border: none; padding: 0; font-size: 17px; }
+  .highlights ul { margin: 0; padding-left: 18px; }
+  .highlights li { margin: 8px 0; }
+  .toc {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 16px;
+    margin-bottom: 24px;
+    font-size: 14px;
+  }
+  .toc ul { margin: 0; padding-left: 18px; }
+  .toc li { margin: 3px 0; }
+  .card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--tag-bg);
+    color: var(--tag-fg);
+  }
+  .tag-accent { background: var(--accent-soft); color: var(--accent); }
+  .tag-warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .takeaway { color: var(--accent); font-size: 14.5px; margin-top: 8px; }
+  .source-line { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .table-wrap { overflow-x: auto; margin: 10px 0; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 460px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { background: var(--surface); font-weight: 600; color: var(--fg); }
+  .conditions { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+  .delta-row { padding: 6px 0; border-bottom: 1px dotted var(--border); font-size: 14.5px; }
+  .delta-row:last-child { border-bottom: none; }
+  .action-list { list-style: none; padding: 0; margin: 0; }
+  .action-list li {
+    background: var(--surface);
+    border-left: 3px solid var(--accent);
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    border-radius: 0 6px 6px 0;
+  }
+  .watchlist .card { border-style: dashed; color: var(--muted); }
+  footer {
+    margin-top: 32px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12.5px;
   }
 </style>
 </head>
 <body>
-{% set eco_type_labels = {"trending_repo": "热门仓库", "skill_plugin": "技能/插件", "practice_case": "实践案例", "tool_release": "工具发布"} %}
-{% set eco_cost_labels = {"ready_to_use": "即装即用", "needs_config": "需配置", "needs_build": "需自建"} %}
-{% set audience_labels = {"team_pilot": "团队试点", "personal_workflow": "个人工作流"} %}
-{% set method_kind_labels = {"paradigm_shift": "范式演进", "framework_tool": "框架/工具", "practice_pattern": "实践范式"} %}
-{% macro item_meta(item) -%}
-  {% if item.editorial_tier == "core" %}<span class="badge badge-tier badge-tier-core">核心发布</span>{% endif %}
-  {% if item.editorial_tier == "watch" %}<span class="badge badge-tier badge-tier-watch">重要观察</span>{% endif %}
-  {% if item.release_stage %}<span class="badge badge-stage-{{ item.release_stage }}">{{ item.release_stage | upper }}</span>{% endif %}
-  {% if item.via_broad_search %}<span class="badge badge-broad">广义搜索</span>{% endif %}
-  {% if item.major_event %}<span class="badge badge-major">重大事件</span>{% endif %}
-  {% if item.tracking_ref %}<span class="badge badge-tracking">事件追踪</span>{% endif %}
-{%- endmacro %}
-{% macro expanded_block(item) -%}
-{% if item.expanded %}
-<div class="major-expanded">
-  <div class="row"><span class="label">发布要点：</span>{{ item.expanded.what_shipped }}</div>
-  {% if item.expanded.benchmarks and not item.model_assessment %}<div class="row"><span class="label">评测摘要：</span>{{ item.expanded.benchmarks }}</div>{% endif %}
-  {% if item.expanded.pricing_availability %}<div class="row"><span class="label">定价与可用性：</span>{{ item.expanded.pricing_availability }}</div>{% endif %}
-  {% if item.expanded.comparison %}<div class="row"><span class="label">对比现役：</span>{{ item.expanded.comparison }}</div>{% endif %}
-  {% if item.expanded.third_party_reaction %}<div class="row"><span class="label">第三方反应：</span>{{ item.expanded.third_party_reaction }}</div>{% endif %}
-  {% if item.expanded.decision_relevance %}<div class="row"><span class="label">对选型意味着什么：</span>{{ item.expanded.decision_relevance }}</div>{% endif %}
-  {% if item.expanded.quick_start %}<div class="row"><span class="label">快速上手：</span>{{ item.expanded.quick_start }}</div>{% endif %}
-  <div class="row"><span class="label">待验证：</span></div>
-  <ul class="open-questions">{% for q in item.expanded.open_questions %}<li>{{ q }}</li>{% endfor %}</ul>
-</div>
-{% endif %}
-{%- endmacro %}
-{% macro model_assessment_block(a) -%}
-{% if a %}
-<div class="assessment">
-  <h4>能力评测与分数</h4>
-  <p class="verdict"><strong>结论：</strong>{{ a.conclusion }}</p>
-  {% for g in a.groups %}
-  <h5>{{ g.title }} · {{ {"vendor_reported": "厂商自报", "independent": "独立评测", "team_test": "团队实测"}[g.evidence_type] }}</h5>
-  <p class="detail">测试条件：{{ g.conditions }}<br>来源：<a href="{{ g.source_url }}">{{ g.source_name }}</a> · 核验于 {{ g.observed_at }}</p>
-  {% if g.supporting_sources %}<p class="detail">对照与定价来源：{% for s in g.supporting_sources %}<a href="{{ s.source_url }}">{{ s.source_name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
-  <table>
-    <thead><tr><th scope="col">评测 / 测什么</th><th scope="col">本模型</th><th scope="col">对照模型</th></tr></thead>
-    <tbody>{% for m in g.metrics %}
-      <tr><td><strong>{{ m.benchmark }}</strong><br>{{ m.what_it_tests }}<br><span class="detail">{{ {"higher_better": "越高越好", "lower_better": "越低越好", "context_only": "背景指标"}[m.direction] }}</span></td>
-      <td><span class="score">{{ m.score }}{{ m.unit }}</span><br><span class="detail">{{ m.model_variant }}</span></td>
-      <td>{% for c in m.comparators %}{{ c.model_variant }}：<strong>{{ c.score }}{{ m.unit }}</strong>{% if not loop.last %}<br>{% endif %}{% else %}未取得可比数值{% endfor %}</td></tr>
-      <tr><td colspan="3" class="detail">解读：{{ m.interpretation }}</td></tr>
-    {% endfor %}</tbody>
-  </table>
-  {% endfor %}
-  {% if a.strengths %}<p><strong>优势与适用场景：</strong>{{ a.strengths | join('；') }}</p>{% endif %}
-  {% if a.limitations %}<p><strong>短板与代价：</strong>{{ a.limitations | join('；') }}</p>{% endif %}
-  {% if a.evidence_gaps %}<p><strong>证据缺口：</strong>{{ a.evidence_gaps | join('；') }}</p>{% endif %}
-</div>
-{% endif %}
-{%- endmacro %}
-{% macro ref_link(ref_str) -%}
-  {%- set section = ref_str.split('[')[0] -%}
-  {%- set idx = ref_str.split('[')[1].rstrip(']') -%}
-  {%- set target = report.sections[section]['items'][idx | int] -%}
-  {%- if target is defined -%}
-    <a href="#{{ section }}-{{ idx }}">{{ target.headline }}</a>
-  {%- else -%}
-    <span class="unverified">引用条目不可用，需核对</span>
-  {%- endif -%}
-{%- endmacro %}
-{% macro market_signals_block(ms) -%}
-<div class="market-signals">
-  {% set has_any = ms.benchmark_changes or ms.benchmark_watch or ms.pricing_changes or ms.adoption_signals or ms.capability_gaps %}
-  {% if not has_any %}<div>{{ ms.empty_message }}</div>{% else %}
-    {% if ms.benchmark_changes %}<h3>Benchmark 变化</h3>
-    {% for b in ms.benchmark_changes %}
-    <div class="signal-row">
-      <span class="vendor">{{ b.vendor }}</span>
-      <span class="model">{{ b.model }}</span>
-      <span>{{ b.metric }}</span>
-      <span>{{ b.old_value }} → {{ b.new_value }}</span>
-      <span class="{% if b.change_pct > 0 %}delta-up{% elif b.change_pct < 0 %}delta-down{% else %}delta-flat{% endif %}">{{ '%+.1f'|format(b.change_pct) }}%</span>
-      <span class="model">· {{ b.source }}</span>
-    </div>
-    {% endfor %}{% endif %}
-    {% if ms.benchmark_watch %}<h3>评分 / 榜单观察</h3>
-    {% for w in ms.benchmark_watch %}
-    <div class="signal-row">
-      <span class="vendor">{{ w.vendor }}</span>
-      <span class="model">{{ w.model }}</span>
-      <span>{{ w.signal }}</span>
-      <span class="model">· {{ w.source }}</span>
-      {% if w.ref %}<span class="model">· {{ ref_link(w.ref) }}</span>{% endif %}
-      {% if w.note %}<span class="model">· {{ w.note }}</span>{% endif %}
-    </div>
-    {% endfor %}{% endif %}
-    {% if ms.pricing_changes %}<h3>定价变化</h3>
-    {% for p in ms.pricing_changes %}
-    <div class="signal-row">
-      <span class="vendor">{{ p.vendor }}</span>
-      <span class="model">{{ p.model }}</span>
-      <span>${{ p.old_price_per_mtok }}/Mtok → ${{ p.new_price_per_mtok }}/Mtok</span>
-      <span class="delta-{{ p.direction }}">{{ '%+.1f'|format(p.change_pct) }}%</span>
-    </div>
-    {% endfor %}{% endif %}
-    {% if ms.adoption_signals %}<h3>采用率 / 商业化信号</h3>
-    {% for a in ms.adoption_signals %}
-    <div class="signal-row">
-      <span class="vendor">{{ a.vendor }}</span>
-      <span class="model">{{ a.product }}</span>
-      <span>{{ a.metric }}</span>
-      <span>{{ a.value }}</span>
-      <span class="model">· {{ a.source }}</span>
-      {% if a.ref %}<span class="model">· {{ ref_link(a.ref) }}</span>{% endif %}
-      {% if a.note %}<span class="model">· {{ a.note }}</span>{% endif %}
-    </div>
-    {% endfor %}{% endif %}
-    {% if ms.capability_gaps %}<h3>能力观察</h3>
-    {% for g in ms.capability_gaps %}
-    <div class="capability-gap">{{ g.text }}{% if g.ref %} · {{ ref_link(g.ref) }}{% endif %}</div>
-    {% endfor %}{% endif %}
-  {% endif %}
-</div>
-{%- endmacro %}
-{% macro pattern_observations_block(po) -%}
-{% if po["items"] %}
-  {% for p in po["items"] %}
-  <div class="pattern-card">
-    <div class="theme">{{ p.theme }}</div>
-    <div class="refs">证据：{% for r in p.supporting_item_refs %}{{ ref_link(r) }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
-    <div class="interp">{{ p.interpretation_for_tech_lead }}</div>
-  </div>
-  {% endfor %}
-{% else %}
-  <p class="unverified">{{ po.empty_message }}</p>
-{% endif %}
-{%- endmacro %}
-{% macro experiments_block(ex) -%}
-{% if ex["items"] %}
-  {% for e in ex["items"] %}
-  <div class="experiment-card">
-    <div class="title">{{ e.title }}</div>
-    <div class="hypothesis">假设：{{ e.hypothesis }}</div>
-    <ol class="steps">{% for s in e.steps %}<li>{{ s }}</li>{% endfor %}</ol>
-    <div class="meta-line">
-      <span class="chip">⏱ {{ e.time_budget_hours.min }}–{{ e.time_budget_hours.max }} 小时</span>
-      <span class="chip">🧑 {{ e.required_skills | join(' · ') }}</span>
-      <span class="chip">👥 {{ audience_labels[e.audience] }}</span>
-      <span>产出：{{ e.expected_output }}</span>
-    </div>
-  </div>
-  {% endfor %}
-{% else %}
-  <p class="unverified">{{ ex.empty_message }}</p>
-{% endif %}
-{%- endmacro %}
-{% macro action_item_block(item) -%}
-<div class="action-item">
-  <div class="head">
-    <span class="badge badge-tier">{{ item.priority }}</span>
-    <span class="badge badge-rec-{{ item.recommendation_type }}">{{ {'patch': '修补', 'experiment': '试验', 'adopt': '采用', 'migrate': '迁移', 'monitor': '跟踪', 'hire': '招聘'}[item.recommendation_type] }}</span>
-    <span class="badge badge-horizon">{{ {'this_week': '本周', 'this_month': '本月', 'this_quarter': '本季度'}[item.time_horizon] }}</span>
-    {{ item.recommendation }}
-  </div>
-  <div class="rationale">依据：{{ item.rationale }}</div>
-  {% if new_editorial %}<div class="rationale">新增行动依据：{{ item.action_delta }}</div>{% endif %}
-  <div class="estimate">投入 {{ item.effort_person_days.min }}–{{ item.effort_person_days.max }} 人日 · 适用团队 {% for size in item.team_size_applicability %}{{ {'small_lt_10': '少于 10 人', 'medium_10_50': '10 至 50 人', 'large_gt_50': '多于 50 人'}[size] }}{% if not loop.last %}、{% endif %}{% endfor %}{% if item.success_metric %} · 目标 {{ item.success_metric }}{% endif %}</div>
-  {% if item.references %}
-  <div class="rationale">引用：{% for r in item.references %}<a href="{{ r.url }}">{{ r.date }} {{ r.headline }}</a>{% if not loop.last %}；{% endif %}{% endfor %}</div>
-  {% endif %}
-</div>
-{%- endmacro %}
 <div class="container">
   <header>
-    <h1>AI 日报</h1>
-    <div class="meta">
-      {{ report.date }} ·
-      采集窗口 {{ report.window.start[:16].replace('T', ' ') }} ~ {{ report.window.end[:16].replace('T', ' ') }}
-    </div>
+    <h1>AI 晨报</h1>
+    <div class="meta">{{ report.date }} · 窗口 {{ report.window.start[:16].replace('T', ' ') }} ~ {{ report.window.end[:16].replace('T', ' ') }}</div>
   </header>
-  {% if report.edition_note %}<p class="meta">{{ report.edition_note }}</p>{% endif %}
 
-  {% if report.reading_guide %}
-  <aside class="reading-guide" aria-label="今日核心判断">
+  <section class="highlights" aria-label="今日核心判断">
     <h2>今日核心判断</h2>
-    <ul>{% for point in report.reading_guide %}<li>{{ point.text }} <a class="guide-detail-link" href="#{{ point.ref.split('[')[0] }}-{{ point.ref.split('[')[1].rstrip(']') }}">{{ "查看详情" if new_editorial and not point.ref.startswith("frontier_models[") else "查看详评" }}</a></li>{% endfor %}</ul>
-  </aside>
-  {% endif %}
-  <nav class="toc">
     <ul>
-      <li><a href="#frontier">一、{{ report.sections.frontier_models.title }}</a></li>
-      {% if agent_taxonomy %}
-      <li><a href="#general">二、{{ report.sections.general_agents.title }}</a></li>
-      <li><a href="#vertical">三、{{ report.sections.vertical_agents.title }}</a></li>
-      {% else %}
-      <li><a href="#coding">二、{{ report.sections.coding_agents.title }}</a></li>
-      <li><a href="#general">三、{{ report.sections.general_agents.title }}</a></li>
+      {% for h in report.highlights %}
+      <li><strong>{{ h.point }}</strong>：{{ h.detail }}{% if h.ref_url %} <a href="{{ h.ref_url }}">原文</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if not view.all_empty %}
+  <nav class="toc" aria-label="目录">
+    <ul>
+      {% for sec in view.sections %}
+      <li><a href="#sec-{{ sec.id }}">{{ sec.num }}、{{ sec.title }}</a></li>
+      {% endfor %}
+      {% if view.watchlist %}
+      <li><a href="#sec-watchlist">附、待核实线索</a></li>
       {% endif %}
-      {% if new_editorial %}<li><a href="#policy-risk">四、{{ report.sections.policy_risk.title }}</a></li>{% endif %}
-      <li><a href="#market">{{ "五" if new_editorial else "四" }}、{{ report.sections.market_signals.title }}</a></li>
-      <li><a href="#patterns">{{ "六" if new_editorial else "五" }}、{{ report.sections.pattern_observations.title }}</a></li>
-      <li><a href="#radar">{{ "七" if new_editorial else "六" }}、{{ report.sections.decision_radar.title }}</a></li>
-      <li><a href="#action"><strong>{{ "八" if new_editorial else "七" }}、{{ report.sections.action_items.title }}</strong></a></li>
-      <li><a href="#experiments">{{ "九" if new_editorial else "八" }}、{{ report.sections.experiments_this_week.title }}</a></li>
-      <li><a href="#ecosystem">{{ "十" if new_editorial else "九" }}、{{ report.sections.agent_ecosystem.title }}</a></li>
-      <li><a href="#methodology">{{ "十一" if new_editorial else "十" }}、{{ report.sections.methodology_radar.title }}</a></li>
-      <li><a href="#unverified">{{ "十二" if new_editorial else "十一" }}、{{ report.sections.unverified.title }}</a></li>
     </ul>
   </nav>
-
-  <section id="frontier">
-    <h2>一、{{ report.sections.frontier_models.title }}</h2>
-    {% for item in report.sections.frontier_models["items"] %}
-    <article class="card" id="frontier_models-{{ loop.index0 }}">
-      {% if item.confidence == "low" %}<span class="badge badge-warn">待核实</span>{% endif %}
-      <div>
-        <span class="badge badge-{{ item.vendor_region | lower }}">{{ item.vendor }} · {{ item.vendor_region }}</span>
-        {{ item_meta(item) }}
-      </div>
-      <h3 class="headline">{{ item.headline }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      <div class="impact">影响：{{ item.impact }}</div>
-      {% if item.evidence_quote %}<blockquote class="evidence">“{{ item.evidence_quote }}”</blockquote>{% endif %}
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-      {{ model_assessment_block(item.model_assessment) }}
-      {{ expanded_block(item) }}
-    </article>
-    {% else %}
-    <p class="unverified">{{ report.sections.frontier_models.empty_message | default("本节无内容。", true) }}</p>
-    {% endfor %}
-  </section>
-
-  {% if agent_taxonomy %}
-  {% for section_name, anchor, number in [("general_agents", "general", "二"), ("vertical_agents", "vertical", "三")] %}
-  {% set agent_section = report.sections[section_name] %}
-  <section id="{{ anchor }}">
-    <h2>{{ number }}、{{ agent_section.title }}</h2>
-    {% for item in agent_section["items"] %}
-    <article class="card" id="{{ section_name }}-{{ loop.index0 }}">
-      {% if item.confidence == "low" %}<span class="badge badge-warn">待核实</span>{% endif %}
-      <div>
-        <span class="badge badge-tier">{{ item.product }}{% if item.vendor %} · {{ item.vendor }}{% endif %}</span>
-        <span class="badge">{{ item.task_domain }}</span>
-        {% if item.capability_layer == "platform" %}<span class="badge">平台与协作</span>{% endif %}
-        {{ item_meta(item) }}
-      </div>
-      <h3 class="headline">{{ item.headline }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      {% if new_editorial %}
-      <p><strong>工作任务：</strong>{{ item.use_case }}</p>
-      <p><strong>本次变化：</strong>{{ item.what_changed }}</p>
-      <p><strong>能力形态：</strong>{{ {"assistant": "辅助生成", "workflow": "固定工作流", "autonomous_agent": "自主执行"}[item.usage_mode] }}</p>
-      <p><strong>使用条件：</strong>{{ item.availability }}</p>
-      <p><strong>实际影响：</strong>{{ item.impact }}</p>
-      {% if item.evidence_limits %}<div class="evidence"><strong>证据边界：</strong><ul>{% for limit in item.evidence_limits %}<li>{{ limit }}</li>{% endfor %}</ul></div>{% endif %}
-      {% else %}
-      {% if item.heat_signal %}<div class="heat">热度：{{ item.heat_signal }}</div>{% endif %}
-      {% endif %}
-      {% if item.evidence_quote %}<blockquote class="evidence">“{{ item.evidence_quote }}”</blockquote>{% endif %}
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-      {{ expanded_block(item) }}
-    </article>
-    {% else %}
-    <p class="unverified">{{ agent_section.empty_message if new_editorial else "本节无内容。" }}</p>
-    {% endfor %}
-  </section>
-
-  {% endfor %}
-  {% else %}
-  {# Historical reports retain their original sections and anchors. #}
-  <section id="coding">
-    <h2>二、{{ report.sections.coding_agents.title }}</h2>
-    {% for item in report.sections.coding_agents["items"] %}
-    <article class="card" id="coding_agents-{{ loop.index0 }}">
-      {% if item.confidence == "low" %}<span class="badge badge-warn">待核实</span>{% endif %}
-      <div>
-        <span class="badge badge-tier">{{ item.product }}</span>
-        {{ item_meta(item) }}
-      </div>
-      <h3 class="headline">{{ item.headline }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      <div class="impact">影响：{{ item.impact }}</div>
-      {% if item.evidence_quote %}<blockquote class="evidence">“{{ item.evidence_quote }}”</blockquote>{% endif %}
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-      {{ expanded_block(item) }}
-    </article>
-    {% else %}
-    <p class="unverified">{{ report.sections.coding_agents.empty_message | default("本节无内容。", true) }}</p>
-    {% endfor %}
-
-    {% if report.sections.coding_agents.deep_dive %}
-    <div class="deep-dive">
-      <div class="title">深度观察：{{ report.sections.coding_agents.deep_dive.title }}</div>
-      <div>{{ report.sections.coding_agents.deep_dive.body }}</div>
-    </div>
-    {% endif %}
-  </section>
-
-  <section id="general">
-    <h2>三、{{ report.sections.general_agents.title }}</h2>
-    {% for item in report.sections.general_agents["items"] %}
-    <article class="card" id="general_agents-{{ loop.index0 }}">
-      {% if item.confidence == "low" %}<span class="badge badge-warn">待核实</span>{% endif %}
-      <div>
-        <span class="badge badge-tier">{{ item.product }}{% if item.vendor %} · {{ item.vendor }}{% endif %}</span>
-        {{ item_meta(item) }}
-      </div>
-      <h3 class="headline">{{ item.headline }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      {% if new_editorial %}
-      <p><strong>工作任务：</strong>{{ item.use_case }}</p>
-      <p><strong>本次变化：</strong>{{ item.what_changed }}</p>
-      <p><strong>能力形态：</strong>{{ {"assistant": "辅助生成", "workflow": "固定工作流", "autonomous_agent": "自主执行"}[item.usage_mode] }}</p>
-      <p><strong>使用条件：</strong>{{ item.availability }}</p>
-      <p><strong>实际影响：</strong>{{ item.impact }}</p>
-      {% if item.evidence_limits %}<div class="evidence"><strong>证据边界：</strong><ul>{% for limit in item.evidence_limits %}<li>{{ limit }}</li>{% endfor %}</ul></div>{% endif %}
-      {% else %}
-      {% if item.heat_signal %}<div class="heat">热度：{{ item.heat_signal }}</div>{% endif %}
-      {% endif %}
-      {% if item.evidence_quote %}<blockquote class="evidence">“{{ item.evidence_quote }}”</blockquote>{% endif %}
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-      {{ expanded_block(item) }}
-    </article>
-    {% else %}
-    <p class="unverified">{{ report.sections.general_agents.empty_message if new_editorial else "本节无内容。" }}</p>
-    {% endfor %}
-  </section>
-
   {% endif %}
 
-  {% if new_editorial %}
-  <section id="policy-risk">
-    <h2>四、{{ report.sections.policy_risk.title }}</h2>
-    {% for item in report.sections.policy_risk["items"] %}
-    <article class="card" id="policy_risk-{{ loop.index0 }}">
-      <div><span class="badge badge-tier">{{ item.subject }}</span>
-        <span class="badge badge-tier">{{ "核心事件" if item.editorial_tier == "core" else "重要观察" }}</span>
-        {% if item.tracking_ref %}<span class="badge badge-tracking">事件追踪</span>{% endif %}
-      </div>
-      <h3 class="headline">{{ item.headline }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      <p><strong>事件状态：</strong>{{ item.event_status }}</p>
-      <p><strong>适用范围：</strong>{{ item.affected_scope }}</p>
-      <p><strong>决策影响：</strong>{{ item.decision_relevance }}</p>
-      {% if item.evidence_limits %}<div class="evidence"><strong>证据边界：</strong><ul>{% for limit in item.evidence_limits %}<li>{{ limit }}</li>{% endfor %}</ul></div>{% endif %}
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-    </article>
-    {% else %}<p class="unverified">{{ report.sections.policy_risk.empty_message }}</p>{% endfor %}
+  {% if view.all_empty %}
+  <section id="sec-quiet">
+    <h2>一、今日动态</h2>
+    <p>本窗口未确认符合收录标准的重大模型或 Agent 变更。</p>
   </section>
   {% endif %}
 
-  <section id="market">
-    <h2>{{ "五" if new_editorial else "四" }}、{{ report.sections.market_signals.title }}</h2>
-    {{ market_signals_block(report.sections.market_signals) }}
-  </section>
-
-  <section id="patterns">
-    <h2>{{ "六" if new_editorial else "五" }}、{{ report.sections.pattern_observations.title }}</h2>
-    {{ pattern_observations_block(report.sections.pattern_observations) }}
-  </section>
-
-  <section id="radar">
-    <h2>{{ "七" if new_editorial else "六" }}、{{ report.sections.decision_radar.title }}</h2>
-    {% if report.sections.decision_radar.decisions %}
-      {% for group in report.sections.decision_radar.decisions %}
-      <div class="radar-group">
-        <div class="decision-name">{{ group.decision_name }}</div>
-        {% for r in group["items"] %}
-        <div class="radar-item">{{ r.impact }} <span class="refs">{{ ref_link(r.ref) }}</span></div>
-        {% endfor %}
-      </div>
-      {% endfor %}
-    {% else %}
-      <p class="unverified">{{ report.sections.decision_radar.empty_message }}</p>
-    {% endif %}
-  </section>
-
-  <section id="action">
-    <h2>{{ "八" if new_editorial else "七" }}、{{ report.sections.action_items.title }}</h2>
-    <div class="action-items">
-      {% if report.sections.action_items["items"] %}
-        {% for item in report.sections.action_items["items"] %}
-        {{ action_item_block(item) }}
-        {% endfor %}
-      {% else %}
-        <div>{{ report.sections.action_items.empty_message }}</div>
-      {% endif %}
-    </div>
-  </section>
-
-  <section id="experiments">
-    <h2>{{ "九" if new_editorial else "八" }}、{{ report.sections.experiments_this_week.title }}</h2>
-    {{ experiments_block(report.sections.experiments_this_week) }}
-  </section>
-
-  <section id="ecosystem">
-    <h2>{{ "十" if new_editorial else "九" }}、{{ report.sections.agent_ecosystem.title }}</h2>
-    {% for item in report.sections.agent_ecosystem["items"] %}
-    <article class="card" id="agent_ecosystem-{{ loop.index0 }}">
-      <div>
-        <span class="badge badge-eco-{{ item.item_type }}">{{ eco_type_labels[item.item_type] }}</span>
-        {% if item.onboarding_cost %}<span class="badge badge-tier">{{ eco_cost_labels[item.onboarding_cost] }}</span>{% endif %}
-      </div>
-      <h3 class="headline">{{ item.title }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      {% if item.heat_note %}<div class="heat">{{ item.heat_note }}</div>{% endif %}
-      <div class="eco-meta">适用：{{ item.relevance }}</div>
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-    </article>
-    {% else %}
-    <p class="unverified">{{ report.sections.agent_ecosystem.empty_message }}</p>
-    {% endfor %}
-  </section>
-
-  <section id="methodology">
-    <h2>{{ "十一" if new_editorial else "十" }}、{{ report.sections.methodology_radar.title }}</h2>
-    {% for item in report.sections.methodology_radar["items"] %}
+  {% if "models" in view.section_map %}
+  {% set sec = view.section_map["models"] %}
+  <section id="sec-models">
+    <h2>{{ sec.num }}、{{ sec.title }}</h2>
+    {% for item in view.model_items %}
     <article class="card">
-      <div><span class="badge badge-method-{{ item.kind }}">{{ method_kind_labels[item.kind] }}</span></div>
-      <h3 class="headline">{{ item.title }}</h3>
-      <div class="summary">{{ item.what_it_is }}</div>
-      <div class="eco-meta">为何是趋势：{{ item.why_trending }}</div>
-      <div class="eco-meta">你团队怎么用：{{ item.how_team_can_use }}</div>
-      {% if item.hook %}
-      {% set hsec = item.hook.split('[')[0] %}
-      {% set hidx = item.hook.split('[')[1].rstrip(']') | int %}
-      {% if hsec == 'experiments_this_week' and report.sections.experiments_this_week['items'] | length > hidx %}
-      <div class="eco-meta">落地钩子：本期实验《{{ report.sections.experiments_this_week['items'][hidx].title }}》</div>
-      {% elif hsec == 'action_items' and report.sections.action_items['items'] | length > hidx %}
-      <div class="eco-meta">落地钩子：本期建议「{{ report.sections.action_items['items'][hidx].recommendation }}」</div>
+      <div class="card-top">
+        <span class="tag tag-accent">{{ item.vendor }} · {{ region_labels[item.region] }}</span>
+        <span class="tag">{{ stage_labels[item.release_stage] }}</span>
+      </div>
+      <h3>{{ item.title }}</h3>
+      <p>{{ item.summary }}</p>
+      <p class="takeaway">判断：{{ item.takeaway }}</p>
+      {% if item.benchmarks %}
+      <h4>核心评测与定价对照</h4>
+      <p class="conditions">口径：{{ item.benchmarks.conditions }}{% if item.benchmarks.pricing %} ｜ 定价：{{ item.benchmarks.pricing }}{% endif %}</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>评测项目</th><th>测什么</th><th>本模型</th><th>关键对照</th><th>备注</th></tr></thead>
+          <tbody>
+            {% for row in item.benchmarks.rows %}
+            <tr>
+              <td>{{ row.metric }}</td>
+              <td>{{ row.what_it_tests }}</td>
+              <td><strong>{{ format_metric(row.score, row.unit) }}</strong></td>
+              <td>{{ row.comparators }}</td>
+              <td>{{ row.note | default("—", true) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% endif %}
-      {% endif %}
-      <div class="source"><a href="{{ item.depth_link }}">推荐深读</a></div>
+      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
     </article>
-    {% else %}
-    <p class="unverified">{{ report.sections.methodology_radar.empty_message }}</p>
     {% endfor %}
-  </section>
 
-  <section id="unverified" class="unverified">
-    <h2>{{ "十二" if new_editorial else "十一" }}、{{ report.sections.unverified.title }}</h2>
-    {% for item in report.sections.unverified["items"] %}
-    <article class="card">
-      <h3 class="headline">{{ item.headline }}</h3>
-      <div class="summary">{{ item.summary }}</div>
-      <div class="source">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a> · {{ item.reason_unverified }}</div>
-    </article>
-    {% else %}
-    <p>{{ report.sections.unverified.empty_message | default("本节无内容。", true) }}</p>
-    {% endfor %}
-  </section>
-  {% if new_editorial and report.coverage_summary %}
-  <aside class="evidence" id="coverage-summary"><strong>信息覆盖说明</strong><p>{{ report.coverage_summary }}</p></aside>
-  {% endif %}
-  <footer>
-    <details>
-      <summary>抓取状态（点击展开）</summary>
-      {% set source_details = report.fetch_status.source_details if report.fetch_status.source_details is defined else {} %}
-      {% set fetch_ns = namespace(direct_empty=[], indirect_hits=[]) %}
-      {% for name in report.fetch_status.empty %}
-        {% set detail = source_details.get(name, {}) %}
-        {% set detail_ns = namespace(has_success=false) %}
-        {% for attempt in detail.get('attempts', []) %}
-          {% if attempt.result == 'success' %}
-            {% set detail_ns.has_success = true %}
-          {% endif %}
-        {% endfor %}
-        {% if detail_ns.has_success %}
-          {% set fetch_ns.indirect_hits = fetch_ns.indirect_hits + [name] %}
+    {% if view.market_deltas %}
+    <div class="card">
+      <h3>硬数据与算力定价变化</h3>
+      {% for d in view.market_deltas %}
+      <div class="delta-row">
+        <strong>{{ d.source }} · {{ d.subject }}</strong>（{{ d.metric }}）：
+        {% if d.kind == "delta" %}
+        {{ format_metric(d.old_value, d.unit) }} → {{ format_metric(d.new_value, d.unit) }}
+        {% if d.change_pct is defined and d.change_pct is not none %}（{{ "%+.2f"|format(d.change_pct) }}%）{% endif %}
+        · 基线 {{ d.prev_date }} → {{ d.curr_date }}
         {% else %}
-          {% set fetch_ns.direct_empty = fetch_ns.direct_empty + [name] %}
+        当前 {{ format_metric(d.new_value, d.unit) }}（{{ d.curr_date }} 快照）
         {% endif %}
+        {% if d.note %} · {{ d.note }}{% endif %}
+        {% if d.source_url %} · <a href="{{ d.source_url }}">来源</a>{% endif %}
+      </div>
       {% endfor %}
-      <p>成功 {{ report.fetch_status.succeeded | length }}：{{ report.fetch_status.succeeded | join('，') }}</p>
-      {% if report.fetch_status.failed %}
-      <p>失败 {{ report.fetch_status.failed | length }}：
-        {% for f in report.fetch_status.failed %}
-          {{ f.name }}（{{ f.reason }}，尝试 {{ f.attempts }} 次）{% if not loop.last %}；{% endif %}
-        {% endfor %}
-      </p>
-      {% endif %}
-      {% if fetch_ns.direct_empty %}
-      <p>首轮无窗口内条目 {{ fetch_ns.direct_empty | length }}：{{ fetch_ns.direct_empty | join('，') }}</p>
-      {% endif %}
-      {% if fetch_ns.indirect_hits %}
-      <p>经补证 / 其他 surface 命中 {{ fetch_ns.indirect_hits | length }}：{{ fetch_ns.indirect_hits | join('，') }}</p>
-      {% endif %}
-      {% if source_details %}
-      <p>降级路径：
-        {% for name, det in source_details.items() %}
-          {{ name }}（Layer {{ det.final_layer_index }} · {{ det.final_layer_type }}{% if det.via_broad_search %} · 广义搜索{% endif %}）{% if not loop.last %}；{% endif %}
-        {% endfor %}
-      </p>
-      {% endif %}
-    </details>
-    <div>Generated at {{ report.generated_at }}</div>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if "agents" in view.section_map %}
+  {% set sec = view.section_map["agents"] %}
+  <section id="sec-agents">
+    <h2>{{ sec.num }}、{{ sec.title }}</h2>
+    {% for track in view.active_tracks %}
+    <h3>{{ track.label }}</h3>
+    {% for item in track["items"] %}
+    <article class="card">
+      <div class="card-top">
+        <span class="tag tag-accent">{{ item.product }}</span>
+        <span class="tag">{{ stage_labels[item.release_stage] }}</span>
+        {% if item.importance == "watch" %}<span class="tag tag-warn">观察</span>{% endif %}
+      </div>
+      <h4>{{ item.title }}</h4>
+      <p>{{ item.summary }}</p>
+      <p class="takeaway">启示：{{ item.takeaway }}</p>
+      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
+    </article>
+    {% endfor %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if "infra" in view.section_map %}
+  {% set sec = view.section_map["infra"] %}
+  <section id="sec-infra">
+    <h2>{{ sec.num }}、{{ sec.title }}</h2>
+    {% for item in view.infra_items %}
+    <article class="card">
+      <div class="card-top">
+        <span class="tag tag-accent">{{ infra_cat_labels[item.category] }}</span>
+        {% if item.repo_slug %}<span class="tag">{{ item.repo_slug }}</span>{% endif %}
+      </div>
+      <h3>{{ item.title }}</h3>
+      <p>{{ item.summary }}{% if item.stats_note %}（{{ item.stats_note }}）{% endif %}</p>
+      <p class="takeaway">启发：{{ item.takeaway }}</p>
+      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if "signals" in view.section_map %}
+  {% set sec = view.section_map["signals"] %}
+  <section id="sec-signals">
+    <h2>{{ sec.num }}、{{ sec.title }}</h2>
+    {% if view.policy_items %}
+    <h3>政策与安全风险</h3>
+    {% for item in view.policy_items %}
+    <article class="card">
+      <div class="card-top">
+        <span class="tag tag-warn">{{ policy_kind_labels[item.kind] }}</span>
+        <span class="tag">{{ item.status }}</span>
+      </div>
+      <h4>{{ item.title }}</h4>
+      <p>{{ item.impact }}</p>
+      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
+    </article>
+    {% endfor %}
+    {% endif %}
+
+    {% if view.interview_items %}
+    <h3>负责人访谈精选</h3>
+    {% for item in view.interview_items %}
+    <article class="card">
+      <h4>{{ item.person }}（{{ item.org }}）· {{ item.title }}</h4>
+      <ul>
+        {% for v in item.core_views %}<li>{{ v }}</li>{% endfor %}
+      </ul>
+      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
+    </article>
+    {% endfor %}
+    {% endif %}
+
+    {% if view.action_items %}
+    <h3>产品启示与可试动作</h3>
+    <ul class="action-list">
+      {% for act in view.action_items %}
+      <li>
+        <span class="tag tag-accent">{{ action_kind_labels[act.kind] }}</span> <strong>{{ act.title }}</strong>：{{ act.detail }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if view.watchlist %}
+  <section id="sec-watchlist" class="watchlist">
+    <h2>附、待核实线索</h2>
+    {% for w in view.watchlist %}
+    <article class="card">
+      <h3>{{ w.title }}</h3>
+      <p>{{ w.summary }}（缺口：{{ w.missing_evidence }}）</p>
+      <div class="source-line">{{ w.source_name }} · <a href="{{ w.source_url }}">线索来源</a></div>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <footer>
+    <div>覆盖说明：{{ report.coverage_note }}</div>
+    <div>生成时间：{{ report.generated_at }}</div>
   </footer>
 </div>
 </body>

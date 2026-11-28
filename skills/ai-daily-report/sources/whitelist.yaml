@@ -1,1230 +1,266 @@
-# AI 日报 信源白名单
-#
-# 统一格式 fetch_chain：{name, category, weight, authority_tier, fetch_chain:[]}
-#   - authority_tier: 1=官方/一级权威，2=主流科技媒体，3=Substack/个人博客
-#   - fetch_chain 是有序列表，runner 从上到下逐层尝试，首次「成功且非伪成功」即停。
-#   - layer types：
-#     * webfetch          {url, surface_kind} confidence 不变
-#     * github_releases   {repo, path?}       confidence 不变（缺省按 feed）
-#     * websearch_scoped  {queries: []}       confidence 降一档（high→medium）
-#     * websearch_broad   {queries: []}       confidence 强制 medium + via_broad_search 标记
-#   - queries 占位符：{date}、{yesterday}、{week_range}
-#   - surface_kind（每个 webfetch 层必填，机器门 test_whitelist_annotations 守恒）：
-#     * feed   = 每条带日期的倒序列表（官方 news/blog 索引、changelog、release notes、
-#                GitHub 组织 ?sort=updated、HuggingFace 组织 ?sort=created、结构化 API）
-#     * static = 产品首页、API/文档页、聊天入口、JS 壳、看板/排行榜首屏
-#     判不准时一律标 static——保守缺省不给漏采开口子。
-#   - 「成功」判定：HTTP 200 且页面体感为真实内容（非纯 CSS 模板 / 空骨架 / 登录墙）。
-#     窗口内 0 条目（empty_in_window）：命中层是 feed 时算合法成功并停止；命中层是
-#     static 时 empty≠无新闻，必须继续下穿后续 feed 面与 websearch。
-#     cn_labs / hard_data 判空更严，两种情形都会 finalize 阻塞：(a) static 面未下穿
-#     搜索层；(b) 停在 feed 面但链里还有没走到的抓取面（单个 feed 只覆盖该源的一部分
-#     发布口径，API changelog ≠ HF 权重发布）。判据按 attempts 里真实出现的最大
-#     layer_index 算，不看自报的 final_layer_index。详见 SKILL.md 日报步骤 1「成功」判定。
-#   - verify_before_use: true 表示该源 Layer 0 入口尚未被人工 verify 过，跑日报时
-#     首层若失败应直接落入 Layer 1+，不报警；近期需要做一次性人工巡检。
-#   - 对 OpenAI / OpenAI Codex：若 Layer 0 命中 `403`、Cloudflare、JS shell 或空骨架，
-#     只能记为“官方入口异常”，不得直接判空；必须沿同实体做一跳同域补证，
-#     例如 news index / product / docs / RSS / sitemap，再决定是否为空。
+# AIReport v2.0 信源白名单（精炼高信噪比，机器可预抓优先）
+# adapter 类型：
+#   - rss             RSS 2.0 / Atom XML feed
+#   - html            网页 Changelog / Blog / Release Notes 列表页（自动检测 JS 空壳/WAF）
+#   - github_releases GitHub Releases API (repo: owner/name)
+#   - hf_org          HuggingFace 组织最新模型 API (org: name)
+#   - github_org      GitHub 组织最近更新仓库 API (org: name)
+#   - aihot_api       AI HOT v1 分页 API
+#   - hn_api          Hacker News Top 50 Firebase API
+#   - openrouter_api  OpenRouter 模型定价 API（自动写 hard_data_snapshot.json）
+#   - search_only     官方页强反爬或无公开 feed，直接交由搜索补位
 
-source_families:
-  official_release_surface:
-    description: 官方发布页、一级公告页与产品发布入口
-    fallback_policy: same_entity_one_hop
-  official_changelog_surface:
-    description: 官方 changelog、release notes 与 GitHub Releases
-    fallback_policy: same_entity_one_hop
-  official_product_blog_surface:
-    description: 官方博客、news/blog 索引与产品博客
-    fallback_policy: same_entity_one_hop
-  hard_data_surface:
-    description: 榜单、benchmark、pricing 与趋势硬数据入口
-    fallback_policy: same_entity_one_hop
-  broad_discovery_surface:
-    description: 广义搜索、媒体发现面与社区高信号入口
-    fallback_policy: same_entity_one_hop
-
-us_labs:
+frontier_models:
   - name: OpenAI
-    category: us_labs
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://openai.com/news/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "OpenAI announcement site:openai.com {date}"
-          - "OpenAI release site:openai.com"
-      - type: websearch_broad
-        queries:
-          - "OpenAI news {date}"
-          - "OpenAI announcement {yesterday}"
-
+    adapter: rss
+    url: https://openai.com/news/rss.xml
+    fallback_query: "OpenAI announcement release site:openai.com {date}"
   - name: Anthropic
-    category: us_labs
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.anthropic.com/news
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Anthropic news site:anthropic.com {date}"
-      - type: websearch_broad
-        queries:
-          - "Anthropic announcement {date}"
-
-  - name: Google DeepMind
-    category: us_labs
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://deepmind.google/discover/blog/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Google DeepMind blog site:deepmind.google {date}"
-      - type: websearch_broad
-        queries:
-          - "Google DeepMind announcement {date}"
-
+    adapter: html
+    url: https://www.anthropic.com/news
+    fallback_query: "Anthropic news model release site:anthropic.com {date}"
   - name: Google AI Blog
-    category: us_labs
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://blog.google/technology/ai/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Google AI blog site:blog.google {date}"
-          - "AI Mode site:blog.google/products/search {date}"
-      - type: websearch_broad
-        queries:
-          - "Google AI announcement {date}"
-          - "Chrome AI Mode {date}"
-
+    adapter: rss
+    url: https://blog.google/technology/ai/rss/
+    fallback_query: "Google DeepMind Gemini release site:blog.google {date}"
   - name: xAI
-    category: us_labs
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://x.ai/news
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "xAI news site:x.ai {date}"
-      - type: websearch_broad
-        queries:
-          - "xAI Grok release {date}"
-
-  - name: Meta AI
-    category: us_labs
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://ai.meta.com/blog/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Meta AI blog site:ai.meta.com {date}"
-      - type: websearch_broad
-        queries:
-          - "Meta AI announcement {date}"
-
-# CN 一级厂商多为开源权重模型：最可靠的「倒序新闻面」是 HuggingFace 组织页
-# （sort=created，新权重第一现场）+ GitHub 组织页（sort=updated）。官方产品/文档
-# 首页（如 bigmodel introduction、kimi 聊天首页）不是新闻面，empty 不代表无发布——
-# 详见 SKILL.md「成功」判定：非 feed 面命中空必须继续下穿。URL 于 2026-06-17 核实可达；
-# .cn 源仍标 verify_before_use（Layer-0 失败时容错降级、不报警，需定期人工巡检）。
-cn_labs:
+    adapter: html
+    url: https://x.ai/news
+    fallback_query: "xAI Grok release site:x.ai {date}"
   - name: DeepSeek
-    category: cn_labs
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://api-docs.deepseek.com/updates
-        surface_kind: feed
-      - type: webfetch
-        url: https://huggingface.co/deepseek-ai/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/deepseek-ai/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "DeepSeek release site:deepseek.com {date}"
-          - "DeepSeek announcement site:api-docs.deepseek.com {date}"
-      - type: websearch_broad
-        queries:
-          - "DeepSeek new model release {date}"
-          - "DeepSeek API update {yesterday}"
-          - "DeepSeek vision multimodal {date}"
-          - "DeepSeek image recognition beta {date}"
-
-  - name: 阿里 Qwen
-    category: cn_labs
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://qwen.ai/research
-        surface_kind: static
-      - type: webfetch
-        url: https://huggingface.co/Qwen/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/QwenLM/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Qwen release site:qwen.ai/blog {date}"
-          - "Qwen release site:qwen.ai {date}"
-      - type: websearch_broad
-        queries:
-          - "Alibaba Qwen new model {date}"
-          - "Qwen new model {date}"
-
+    adapter: html
+    url: https://api-docs.deepseek.com/updates
+    fallback_query: "DeepSeek model release API {date}"
+  - name: DeepSeek HuggingFace
+    adapter: hf_org
+    org: deepseek-ai
+    fallback_query: "DeepSeek HuggingFace new model {date}"
+  - name: 阿里 Qwen HuggingFace
+    adapter: hf_org
+    org: Qwen
+    fallback_query: "Qwen new model release site:qwen.ai {date}"
+  - name: 阿里 Qwen GitHub
+    adapter: github_org
+    org: QwenLM
+    fallback_query: "Qwen GitHub release {date}"
   - name: 智谱 GLM
-    category: cn_labs
-    weight: high
-    authority_tier: 1
-    verify_before_use: true
-    fetch_chain:
-      - type: webfetch
-        url: https://docs.bigmodel.cn/cn/update/new-releases
-        surface_kind: feed
-      - type: webfetch
-        url: https://huggingface.co/zai-org/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/zai-org/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "智谱 GLM 发布 site:zhipuai.cn {date}"
-          - "智谱 GLM release {date}"
-          - "GLM new model site:z.ai {date}"
-      - type: websearch_broad
-        queries:
-          - "智谱 ZhipuAI GLM 新模型 {date}"
-
+    adapter: html
+    url: https://docs.bigmodel.cn/cn/update/new-releases
+    fallback_query: "智谱 GLM 新模型 发布 {date}"
+  - name: 智谱 GLM HuggingFace
+    adapter: hf_org
+    org: zai-org
+    fallback_query: "GLM zai-org HuggingFace {date}"
   - name: 月之暗面 Kimi
-    category: cn_labs
-    weight: high
-    authority_tier: 1
-    verify_before_use: true
-    fetch_chain:
-      - type: webfetch
-        url: https://huggingface.co/moonshotai/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://www.kimi.com/blog/
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/MoonshotAI/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Kimi 月之暗面 发布 site:moonshot.cn {date}"
-          - "Kimi Moonshot release {date}"
-          - "Kimi K2 新模型 {date}"
-      - type: websearch_broad
-        queries:
-          - "Kimi Moonshot 新模型 {date}"
+    adapter: html
+    url: https://www.kimi.com/blog/
+    fallback_query: "Kimi Moonshot 新模型 发布 {date}"
+  - name: 月之暗面 Kimi HuggingFace
+    adapter: hf_org
+    org: moonshotai
+    fallback_query: "moonshotai Kimi HuggingFace {date}"
+  - name: 豆包 Seed HuggingFace
+    adapter: hf_org
+    org: ByteDance-Seed
+    fallback_query: "字节 豆包 Seed 新模型 {date}"
+  - name: 腾讯混元 HuggingFace
+    adapter: hf_org
+    org: tencent
+    fallback_query: "腾讯混元 新模型 发布 {date}"
+  - name: 腾讯混元 GitHub
+    adapter: github_org
+    org: Tencent-Hunyuan
+    fallback_query: "Tencent-Hunyuan GitHub {date}"
+  - name: MiniMax HuggingFace
+    adapter: hf_org
+    org: MiniMaxAI
+    fallback_query: "MiniMax 新模型 发布 {date}"
 
-  - name: 豆包（字节/火山方舟）
-    category: cn_labs
-    weight: high
-    authority_tier: 1
-    verify_before_use: true
-    fetch_chain:
-      - type: webfetch
-        url: https://www.volcengine.com/docs/82379/1159178
-        surface_kind: static
-      - type: webfetch
-        url: https://huggingface.co/ByteDance-Seed/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/ByteDance-Seed/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "豆包 火山方舟 模型发布 site:volcengine.com"
-      - type: websearch_broad
-        queries:
-          - "字节 豆包 Doubao 新模型 {date}"
-
-  - name: 腾讯混元
-    category: cn_labs
-    weight: high
-    authority_tier: 1
-    verify_before_use: true
-    fetch_chain:
-      - type: webfetch
-        url: https://hunyuan.tencent.com/research
-        surface_kind: static
-      - type: webfetch
-        url: https://huggingface.co/tencent/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/Tencent-Hunyuan/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "腾讯 混元 Hunyuan 发布 site:tencent.com"
-      - type: websearch_broad
-        queries:
-          - "腾讯 混元 新模型 {date}"
-
-  - name: MiniMax
-    category: cn_labs
-    weight: medium
-    authority_tier: 1
-    verify_before_use: true
-    fetch_chain:
-      - type: webfetch
-        url: https://www.minimaxi.com/news
-        surface_kind: static
-      - type: webfetch
-        url: https://huggingface.co/MiniMaxAI/models?sort=created
-        surface_kind: feed
-      - type: webfetch
-        url: https://github.com/orgs/MiniMax-AI/repositories?sort=updated
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "MiniMax 发布 site:minimaxi.com"
-      - type: websearch_broad
-        queries:
-          - "MiniMax 新模型 {date}"
-
-# 采集分组只表示来源入口，不决定正文归属；研发源保持完整覆盖。
-agent_development_sources:
-  - name: OpenAI Codex
-    category: agent_development_sources
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://openai.com/index/introducing-codex/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "OpenAI Codex release site:openai.com {date}"
-      - type: websearch_broad
-        queries:
-          - "OpenAI Codex update {date}"
-
-  - name: Anthropic Claude Code
-    category: agent_development_sources
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://docs.anthropic.com/en/release-notes/claude-code
-        surface_kind: static
-      - type: github_releases
-        repo: anthropics/claude-code
-      - type: websearch_scoped
-        queries:
-          - "Claude Code release notes {date}"
-      - type: websearch_broad
-        queries:
-          - "Anthropic Claude Code update {date}"
-
-  - name: Google Gemini CLI
-    category: agent_development_sources
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: github_releases
-        repo: google-gemini/gemini-cli
-      - type: websearch_scoped
-        queries:
-          - "Gemini CLI release site:github.com/google-gemini"
-      - type: websearch_broad
-        queries:
-          - "Google Gemini CLI update {date}"
-
-  - name: Google Jules
-    category: agent_development_sources
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://jules.google/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Google Jules update {date}"
-      - type: websearch_broad
-        queries:
-          - "Google Jules coding agent {date}"
-
-  - name: Cursor
-    category: agent_development_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://cursor.com/blog
-        surface_kind: feed
-      - type: webfetch
-        url: https://www.cursor.com/changelog
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Cursor SDK site:cursor.com/blog {date}"
-          - "Cursor changelog site:cursor.com {date}"
-          - "Cursor release site:cursor.com/blog {date}"
-      - type: websearch_broad
-        queries:
-          - "@cursor/sdk public beta {date}"
-          - "Cursor IDE update {date}"
-
-  - name: GitHub Copilot
-    category: agent_development_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://github.blog/changelog/label/copilot/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "GitHub Copilot changelog site:github.blog {date}"
-      - type: websearch_broad
-        queries:
-          - "GitHub Copilot update {date}"
-
-  - name: Windsurf (Codeium)
-    category: agent_development_sources
-    weight: low
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://codeium.com/blog
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Windsurf Codeium release site:codeium.com"
-      - type: websearch_broad
-        queries:
-          - "Windsurf Codeium update {date}"
-
-  - name: Cline
-    category: agent_development_sources
-    weight: low
-    authority_tier: 2
-    fetch_chain:
-      - type: github_releases
-        repo: cline/cline
-      - type: websearch_scoped
-        queries:
-          - "Cline release site:github.com/cline"
-      - type: websearch_broad
-        queries:
-          - "Cline coding agent update {date}"
-
-  - name: Aider
-    category: agent_development_sources
-    weight: low
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://aider.chat/HISTORY.html
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "aider chat release site:aider.chat"
-      - type: websearch_broad
-        queries:
-          - "aider AI coding agent update {date}"
-
-# 工作任务发现：查询覆盖昨日到今日，实际窗口仍按 manifest 精确核对。
-general_agent_search_queries:
-  - "general purpose AI agent persistent tasks cross-domain release {yesterday} {date}"
-  - "ChatGPT Claude app Kortix autonomous work update {yesterday} {date}"
-  - "AI research agent release sources export {yesterday} {date}"
-  - "AI office documents slides spreadsheet agent update {yesterday} {date}"
-  - "browser desktop agent permissions availability update {yesterday} {date}"
-  - "enterprise agent connectors workflow admin release notes {yesterday} {date}"
-  - "ChatGPT Enterprise release notes {yesterday} {date}"
-  - "Claude work research files release notes {yesterday} {date}"
-  - "Microsoft 365 Copilot release notes {yesterday} {date}"
-  - "Google Workspace Gemini update {yesterday} {date}"
-  - "飞书 AI 更新 权限 文档 表格 {yesterday} {date}"
-  - "钉钉 AI 悟空 更新 日志 {yesterday} {date}"
-  - "new AI agent product launch site:news.ycombinator.com {yesterday} {date}"
-  - "open source workplace agent release {yesterday} {date}"
-
-high_signal_media_queries:
-  - "AI-native coding editor agent protocol {yesterday} {date}"
-  - "AI coding editor launch {yesterday} {date}"
-  - "TestingCatalog AI {date}"
-  - "DeepSeek V4 Reuters {date}"
-  - "Semafor technology AI {date}"
-  - "The Register AI agent {date}"
-  - "InfoQ AI architecture {date}"
-  - "Anthropic Claude Code pricing {date}"
-  - "OpenAI Microsoft partnership {date}"
-  - "OpenAI cloud infrastructure partnership {date}"
-  - "AI acquisition regulation {date}"
-  - "AI agent acquisition blocked regulator {date}"
-  - "AI benchmark leaderboard Terminal-Bench {date}"
-  - "GitHub Trending skills AI agent {date}"
-  - "Cursor SDK @cursor/sdk public beta {date}"
-  - "Zed 1.0 AI-native editor Agent Client Protocol {date}"
-  - "DeepSeek vision multimodal beta {date}"
-  - "Microsoft 365 Copilot paid seats earnings call {date}"
-
-recall_probe_queries:
-  - "Cursor SDK @cursor/sdk public beta {date}"
-  - "Zed 1.0 AI-native editor Agent Client Protocol {date}"
-  - "DeepSeek vision multimodal beta {date}"
-  - "Microsoft 365 Copilot paid seats weekly engagement {date}"
-  - "AI-native editor multiple agents Agent Client Protocol {date}"
-  - "enterprise Copilot ARR paid seats weekly active users {date}"
-  # 中国开源权重模型召回探针：官方静态面常年为空，必须靠搜索 + HF/GitHub 倒序面兜底
-  - "China open-weight LLM release HuggingFace {date}"
-  - "中国 开源大模型 发布 {date}"
-  - "GLM Zhipu new model release {date}"
-  - "Kimi Moonshot new model release {date}"
-  - "Qwen new model release {date}"
-  - "MiniMax new model release {date}"
-
-ecosystem_search_queries:
-  - "agent orchestration task queue team permissions runtime release {yesterday} {date}"
-  - "AI agent customer service product management workflow case study {yesterday} {date}"
-  - "github trending claude code skill {date}"
-  - "github trending MCP server {date}"
-  - "awesome-claude-code new entries {date}"
-  - "claude code plugin marketplace new {date}"
-  - "\"how we use\" coding agent site:news.ycombinator.com {date}"
-  - "AI coding agent team workflow case study {date}"
-
-agent_product_discovery:
-  - name: openclaw
-    category: agent_product_discovery
-    weight: high
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://openclaw.ai/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "openclaw release site:openclaw.ai"
-      - type: websearch_broad
-        queries:
-          - "openclaw AI agent update {date}"
-
-  - name: Hacker News front page
-    category: agent_product_discovery
-    weight: high
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://news.ycombinator.com/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "AI agent site:news.ycombinator.com {date}"
-
-  - name: GitHub Trending (daily)
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://github.com/trending?since=daily
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "github trending AI agent {date}"
-
-  - name: Zed
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://zed.dev/blog
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Zed 1.0 site:zed.dev/blog {date}"
-          - "Zed Agent Client Protocol site:zed.dev/blog {date}"
-      - type: websearch_broad
-        queries:
-          - "Zed AI-native editor agent protocol {date}"
-
-# 2026-09-28 官方入口复核；飞书空壳、钉钉日志未稳定取得日期，按 static 下穿搜索。
-  - name: Microsoft 365 Copilot Release Notes
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://learn.microsoft.com/en-us/microsoft-365/copilot/release-notes
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:learn.microsoft.com/en-us/microsoft-365/copilot/release-notes {yesterday} {date}"
-
-  - name: ChatGPT Release Notes
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://help.openai.com/en/articles/6825453-chatgpt-release-notes
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:help.openai.com/en/articles/6825453 ChatGPT {yesterday} {date}"
-
-  - name: ChatGPT Enterprise Release Notes
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://help.openai.com/en/articles/10128477-chatgpt-enterprise-and-edu-release-notes
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:help.openai.com ChatGPT Enterprise release notes {yesterday} {date}"
-
-  - name: Claude Release Notes
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://support.claude.com/en/articles/12138966-release-notes
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:support.claude.com release notes {yesterday} {date}"
-
-  - name: 飞书更新日志
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.feishu.cn/hc/zh-CN/category/7225931699035701276-%E6%9B%B4%E6%96%B0%E6%97%A5%E5%BF%97
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "site:feishu.cn/hc 更新日志 AI {yesterday} {date}"
-
-  - name: 钉钉悟空更新日志
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://wukong.dingtalk.com/docs/changelog/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "site:wukong.dingtalk.com/docs/changelog 更新 {yesterday} {date}"
-
-  - name: Microsoft 365 Copilot Adoption
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://news.microsoft.com/source/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Microsoft 365 Copilot paid seats site:microsoft.com {date}"
-          - "Microsoft Copilot weekly engagement Outlook site:microsoft.com {date}"
-      - type: websearch_broad
-        queries:
-          - "Microsoft 365 Copilot paid seats earnings call {date}"
-          - "Microsoft AI ARR Copilot seats weekly engagement {date}"
-
-  - name: Google Workspace Updates
-    category: agent_product_discovery
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://workspaceupdates.googleblog.com/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "Google Workspace Gemini update site:workspaceupdates.googleblog.com {date}"
-      - type: websearch_broad
-        queries:
-          - "Google Workspace Gemini AI update {date}"
-
-  - name: Product Hunt AI
-    category: agent_product_discovery
-    weight: low
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.producthunt.com/categories/artificial-intelligence
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Product Hunt AI agent {date}"
-
-# 垂直领域覆盖不设行业配额；查询结果仍由 AI 回到官方面核实、按事件归类。
-vertical_agent_sources:
-  - name: Devin Release Notes
-    category: vertical_agent_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://docs.devin.ai/release-notes/overview
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:docs.devin.ai/release-notes Devin {yesterday} {date}"
-          - "site:cognition.ai/blog Devin {yesterday} {date}"
-  - name: ChatPRD Product Releases
-    category: vertical_agent_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.chatprd.ai/blog-category/product-releases
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:chatprd.ai product release update {yesterday} {date}"
-  - name: Fin Product Updates
-    category: vertical_agent_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.intercom.com/changes/en
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:intercom.com/changes Fin agent {yesterday} {date}"
-          - "site:fin.ai product update agent {yesterday} {date}"
-  - name: Vertical Agent Search Queries
-    category: vertical_agent_sources
-    source_family: broad_discovery_surface
-    weight: medium
-    authority_tier: 3
-    fetch_chain:
-      - type: websearch_broad
-        queries:
-          - "AI software engineering agent release Devin code review testing {yesterday} {date}"
-          - "AI product management agent PRD requirements release {yesterday} {date}"
-          - "AI customer service agent release Fin Sierra Zendesk {yesterday} {date}"
-          - "AI sales marketing agent CRM workflow release {yesterday} {date}"
-          - "AI finance accounting legal healthcare agent release {yesterday} {date}"
-          - "AI 客服 销售 产品经理 财务 垂直智能体 发布 更新 {yesterday} {date}"
-          - "行业 Agent 新产品 上线 医疗 法律 供应链 {yesterday} {date}"
-
-# 横向平台：产品任务能力进通用/垂直正文；独立编排、协议、运行环境进生态实践。
-agent_platform_sources:
-  - name: Kortix
-    category: agent_platform_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://kortix.com/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "site:kortix.com release update changelog {yesterday} {date}"
-          - "site:github.com/kortix-ai release {yesterday} {date}"
-      - type: websearch_broad
-        queries:
-          - "Kortix agent platform update {yesterday} {date}"
+team_cloud_agents:
+  - name: Kortix CompanyOS Changelog
+    adapter: html
+    url: https://kortix.com/changelog/releases
+    fallback_query: "site:kortix.com changelog release {yesterday} {date}"
+  - name: Kortix CompanyOS GitHub
+    adapter: github_releases
+    repo: kortix-ai/CompanyOS
+    fallback_query: "site:github.com/kortix-ai/CompanyOS releases {date}"
+  - name: Dust Blog
+    adapter: html
+    url: https://dust.tt/blog
+    fallback_query: "site:dust.tt changelog OR blog OR docs {yesterday} {date}"
+  - name: Cognition Devin
+    adapter: html
+    url: https://docs.devin.ai/release-notes/overview
+    fallback_query: "site:docs.devin.ai/release-notes OR site:cognition.ai/blog {yesterday} {date}"
+  - name: Amp News
+    adapter: html
+    url: https://ampcode.com/news
+    fallback_query: "site:ampcode.com news OR changelog {yesterday} {date}"
+  - name: Zed Blog
+    adapter: html
+    url: https://zed.dev/blog
+    fallback_query: "site:zed.dev/blog Delta OR agent {yesterday} {date}"
   - name: Multica Changelog
-    category: agent_platform_sources
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://multica.ai/changelog
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:multica.ai agent changelog release {yesterday} {date}"
-          - "site:github.com/multica-ai/multica/releases {yesterday} {date}"
+    adapter: html
+    url: https://multica.ai/changelog
+    fallback_query: "site:multica.ai changelog {yesterday} {date}"
+  - name: Multica GitHub
+    adapter: github_releases
+    repo: multica-ai/multica
+    fallback_query: "site:github.com/multica-ai/multica releases {date}"
+  - name: OpenHands
+    adapter: github_releases
+    repo: OpenHands/OpenHands
+    fallback_query: "OpenHands release OR blog {yesterday} {date}"
+  - name: Linear Changelog
+    adapter: html
+    url: https://linear.app/changelog
+    fallback_query: "site:linear.app/changelog agent {yesterday} {date}"
+  - name: Superconductor / Factory / Ramp Inspect
+    adapter: search_only
+    fallback_query: "(\"Superconductor\" OR \"Factory\" Droids OR \"Ramp Inspect\") AI agent update {yesterday} {date}"
+  - name: 百度企业搭子 / 腾讯 WorkBuddy / 飞书 / 钉钉悟空
+    adapter: search_only
+    fallback_query: "(\"百度搭子\" OR \"WorkBuddy\" OR \"飞书\" OR \"钉钉悟空\") 企业 Agent 更新 {yesterday} {date}"
 
-agent_ecosystem_sources:
+super_personal_agents:
+  - name: OpenClaw
+    adapter: github_releases
+    repo: openclaw/openclaw
+    fallback_query: "openclaw release update {yesterday} {date}"
+  - name: Hermes Agent
+    adapter: github_releases
+    repo: NousResearch/hermes-agent
+    fallback_query: "NousResearch hermes-agent release {yesterday} {date}"
+  - name: DeerFlow
+    adapter: github_releases
+    repo: bytedance/deer-flow
+    fallback_query: "bytedance deer-flow release {yesterday} {date}"
+  - name: DeepSeek Harness
+    adapter: github_releases
+    repo: deepseek-ai/deepseek-harness
+    fallback_query: "deepseek-harness OR dsh-superagent-prototype {yesterday} {date}"
+  - name: Cindy
+    adapter: github_releases
+    repo: makecindy/cindy
+    fallback_query: "makecindy cindy desktop agent release {yesterday} {date}"
+  - name: ChatGPT Release Notes
+    adapter: html
+    url: https://help.openai.com/en/articles/6825453-chatgpt-release-notes
+    fallback_query: "site:help.openai.com ChatGPT release notes {yesterday} {date}"
+  - name: Claude Release Notes
+    adapter: html
+    url: https://support.claude.com/en/articles/12138966-release-notes
+    fallback_query: "site:support.claude.com Claude release notes {yesterday} {date}"
+  - name: Manus / Perplexity Computer / 有道 LobsterAI / AutoClaw
+    adapter: search_only
+    fallback_query: "(\"Manus\" OR \"Perplexity Computer\" OR \"LobsterAI\" OR \"AutoClaw\" OR \"QwenPaw\") agent update {yesterday} {date}"
+
+coding_agents:
+  - name: Claude Code
+    adapter: github_releases
+    repo: anthropics/claude-code
+    fallback_query: "Claude Code release notes {yesterday} {date}"
+  - name: OpenAI Codex
+    adapter: github_releases
+    repo: openai/codex
+    fallback_query: "OpenAI Codex release update {yesterday} {date}"
+  - name: Cursor Changelog
+    adapter: html
+    url: https://www.cursor.com/changelog
+    fallback_query: "Cursor changelog OR blog site:cursor.com {yesterday} {date}"
+  - name: Gemini CLI
+    adapter: github_releases
+    repo: google-gemini/gemini-cli
+    fallback_query: "Google Gemini CLI release {yesterday} {date}"
+  - name: OpenCode
+    adapter: github_releases
+    repo: anomalyco/opencode
+    fallback_query: "opencode release update {yesterday} {date}"
+  - name: Cline
+    adapter: github_releases
+    repo: cline/cline
+    fallback_query: "Cline coding agent release {yesterday} {date}"
+  - name: GitHub Copilot Changelog
+    adapter: html
+    url: https://github.blog/changelog/label/copilot/
+    fallback_query: "GitHub Copilot changelog site:github.blog {yesterday} {date}"
+
+infra_memory_ecosystem:
+  - name: E2B
+    adapter: github_releases
+    repo: e2b-dev/e2b
+    fallback_query: "E2B sandbox agent release {yesterday} {date}"
+  - name: OpenViking
+    adapter: github_releases
+    repo: volcengine/OpenViking
+    fallback_query: "volcengine OpenViking release {yesterday} {date}"
+  - name: Hindsight
+    adapter: github_releases
+    repo: vectorize-io/hindsight
+    fallback_query: "vectorize-io hindsight agent memory release {yesterday} {date}"
+  - name: Letta
+    adapter: github_releases
+    repo: letta-ai/letta
+    fallback_query: "letta MemFS release {yesterday} {date}"
+  - name: QMD
+    adapter: github_releases
+    repo: tobi/qmd
+    fallback_query: "tobi qmd release {yesterday} {date}"
+  - name: Beads
+    adapter: github_releases
+    repo: steveyegge/beads
+    fallback_query: "steveyegge beads release {yesterday} {date}"
+  - name: MCP Spec
+    adapter: github_releases
+    repo: modelcontextprotocol/modelcontextprotocol
+    fallback_query: "Model Context Protocol spec release {yesterday} {date}"
   - name: Anthropic Engineering
-    category: agent_ecosystem_sources
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.anthropic.com/engineering
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:anthropic.com/engineering {date}"
-      - type: websearch_broad
-        queries:
-          - "Anthropic engineering blog agents {date}"
-
+    adapter: html
+    url: https://www.anthropic.com/engineering
+    fallback_query: "site:anthropic.com/engineering {yesterday} {date}"
   - name: LangChain Blog
-    category: agent_ecosystem_sources
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://blog.langchain.dev/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:blog.langchain.dev agent {date}"
+    adapter: html
+    url: https://www.langchain.com/blog
+    fallback_query: "site:langchain.com/blog OR site:blog.langchain.dev {yesterday} {date}"
+  - name: Simon Willison
+    adapter: rss
+    url: https://simonwillison.net/atom/everything/
+    fallback_query: "site:simonwillison.net {yesterday} {date}"
 
-  - name: Latent Space
-    category: agent_ecosystem_sources
-    weight: medium
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://www.latent.space/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Latent Space AI engineering {date}"
-
-english_media:
-  - name: Simon Willison's Blog
-    category: english_media
-    weight: high
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://simonwillison.net/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:simonwillison.net {date}"
-
-  - name: The Batch (DeepLearning.AI)
-    category: english_media
-    weight: high
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.deeplearning.ai/the-batch/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "The Batch deeplearning.ai {date}"
-
-  - name: Import AI (Jack Clark)
-    category: english_media
-    weight: high
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://importai.substack.com/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Import AI Jack Clark {date}"
-
-  - name: TLDR AI
-    category: english_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://tldr.tech/ai
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "TLDR AI newsletter {date}"
-
-  - name: The Rundown AI
-    category: english_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.therundown.ai/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "The Rundown AI {date}"
-
-  - name: The Register AI
-    category: english_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      # 2026-07-27 复核：旧路径 /software/ai_machine_learning/ 已 404，站点把 AI 版块
-      # 规范化到 /ai_ml/（/software/ai_ml/ 会 301 到这里）。
-      - type: webfetch
-        url: https://www.theregister.com/ai_ml/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "site:theregister.com AI agent {date}"
-          - "site:theregister.com Claude Code {date}"
-
-  - name: InfoQ Global AI
-    category: english_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.infoq.com/ai-ml-data-eng/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:infoq.com AI agent {date}"
-          - "site:infoq.com coding agent {date}"
-          - "site:infoq.com memory agent {date}"
-
-chinese_media:
+aggregators_hard_data:
   - name: AI HOT
-    category: chinese_media
-    source_family: broad_discovery_surface
-    weight: high
-    authority_tier: 2
-    # 匿名只读 v1 API：结构化 JSON 比首页 HTML（JS 壳）稳，且每条自带 links.original
-    # 供一跳官方补证。它是中文圈召回对照面，不是证据源——候选仍按 media 降档处理。
-    # all 是仍经上游资格过滤的公开池；selected 只参考返回字段，不先替本地编辑筛候选。
-    # by=published 按 publishedAt 排序（null 时回退 discoveredAt，必须标 inferred）。
-    # 7d 只提供足够宽的召回面，再按 manifest 精确窗口筛选；逐页保存原始响应并重算
-    # 游标连续性/覆盖范围。partial、HTTP 错误、无效响应均不得记 empty。
-    # 完整合法空响应仅指此公开面未返回窗口内条目，不代表行业空或上游已处理完。
-    fetch_chain:
-      - type: webfetch
-        url: https://aihot.virxact.com/api/v1/items?mode=all&window=7d&by=published&limit=100
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "AI HOT site:aihot.virxact.com {date}"
-          - "AI HOT coding agent site:aihot.virxact.com {date}"
-
-  - name: 机器之心
-    category: chinese_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.jiqizhixin.com/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "机器之心 AI {date}"
-
-  - name: 量子位
-    category: chinese_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.qbitai.com/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "量子位 AI {date}"
-
-  - name: 36kr AI
-    category: chinese_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://36kr.com/information/AI
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "36kr AI {date}"
-
-  - name: InfoQ AI
-    category: chinese_media
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.infoq.cn/topic/AI
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "InfoQ AI {date}"
-
-hard_data:
-  - name: LMArena Leaderboard
-    category: hard_data
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://lmarena.ai/leaderboard
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "LMArena leaderboard update {date}"
-          - "chatbot arena elo change {date}"
-      - type: websearch_broad
-        queries:
-          - "LMArena top model {date}"
-
-  - name: Artificial Analysis
-    category: hard_data
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://artificialanalysis.ai/models
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "artificial analysis benchmark {date}"
-          - "artificialanalysis.ai model ranking {date}"
-      - type: websearch_broad
-        queries:
-          - "AI model benchmark comparison {date}"
-
+    adapter: aihot_api
+    url: https://aihot.virxact.com/api/v1/items?mode=all&window=7d&by=published&limit=100
+    fallback_query: "AI HOT site:aihot.virxact.com {date}"
+  - name: Hacker News Top 50
+    adapter: hn_api
+    url: https://hacker-news.firebaseio.com/v0/topstories.json
+    fallback_query: "AI agent site:news.ycombinator.com {date}"
   - name: OpenRouter Pricing
-    category: hard_data
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://openrouter.ai/models
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "openrouter pricing change {date}"
-          - "site:openrouter.ai models {date}"
-      - type: websearch_broad
-        queries:
-          - "LLM API price drop {date}"
+    adapter: openrouter_api
+    url: https://openrouter.ai/api/v1/models
+    fallback_query: "OpenRouter LLM API pricing change {date}"
+  - name: GitHub Trending
+    adapter: html
+    url: https://github.com/trending?since=daily
+    fallback_query: "github trending AI agent {date}"
 
-  - name: HuggingFace Trending
-    category: hard_data
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://huggingface.co/models?sort=trending
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "huggingface trending models {date}"
-      - type: websearch_broad
-        queries:
-          - "popular open source LLM release {date}"
-
-# 政策与合规 watch：出口管制 / AI 法案 / 中国备案与监管。
-# 依据：在途决策 criteria 含「CN 可用性」「数据合规」；Fable 5 出口管制停用是政策面
-# 直接冲击选型的真实案例。官方页面结构多变，首层即用 scoped 搜索，不做脆弱的深层 webfetch。
-# 命中信号按影响对象归类（模型可用性→frontier_models 等），走同样的窗口硬卡与证据闭环。
-policy_compliance_sources:
-  - name: AI Export Controls Watch
-    category: policy_compliance
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: websearch_scoped
-        queries:
-          - "BIS export control AI model {date}"
-          - "US export restrictions frontier AI model {date}"
-      - type: websearch_broad
-        queries:
-          - "AI model chip export control announcement {date}"
-
-  - name: EU AI Act Watch
-    category: policy_compliance
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: websearch_scoped
-        queries:
-          - "EU AI Act implementation obligation deadline {date}"
-          - "site:digital-strategy.ec.europa.eu AI Act {date}"
-      - type: websearch_broad
-        queries:
-          - "EU AI Act enforcement news {date}"
-
-  - name: 中国生成式AI监管 Watch
-    category: policy_compliance
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: websearch_scoped
-        queries:
-          - "生成式人工智能 备案 网信办 {date}"
-          - "大模型 监管 新规 算法备案 {date}"
-      - type: websearch_broad
-        queries:
-          - "China AI regulation announcement {date}"
-
-leader_interviews:
-  - name: Latent Space Podcast
-    category: leader_interviews
-    weight: high
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://www.latent.space/podcast
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Latent Space interview Anthropic OpenAI {date}"
-      - type: websearch_broad
-        queries:
-          - "Latent Space podcast AI lab interview {date}"
-  - name: Dwarkesh Patel
-    category: leader_interviews
-    weight: high
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://www.dwarkesh.com/podcast
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Dwarkesh Patel interview {date}"
-  - name: No Priors
-    category: leader_interviews
-    weight: medium
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://www.no-priors.com/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "No Priors podcast AI {date}"
-  - name: Big Technology Podcast
-    category: leader_interviews
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: webfetch
-        url: https://www.bigtechnology.com/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Big Technology podcast Anthropic OpenAI {date}"
-  - name: Anthropic YouTube
-    category: leader_interviews
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.youtube.com/@anthropic-ai/videos
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Anthropic interview podcast {date}"
-  - name: OpenAI YouTube
-    category: leader_interviews
-    weight: medium
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.youtube.com/@OpenAI/videos
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "OpenAI interview podcast {date}"
-
-interview_search_queries:
-  - "Anthropic interview {date}"
-  - "OpenAI interview {date}"
-  - "Claude Code engineering lead interview {date}"
-  - "Anthropic researcher podcast {date}"
-  - "OpenAI product lead interview {date}"
-  - "Google DeepMind interview {date}"
-  - "Dario Amodei interview {date}"
-  - "Sam Altman interview {date}"
-  - "Demis Hassabis interview {date}"
-
-interview_zh_transcript_queries:
-  - "Anthropic 访谈 中文 全文 {date}"
-  - "OpenAI 专访 中文 整理 {date}"
-  - "Claude Code 负责人 访谈 中文 {date}"
-  - "AI 实验室 创始人 访谈 中文实录 {date}"
-
-methodology_radar_sources:
-  - name: Anthropic Engineering (Methodology)
-    category: methodology_radar_sources
-    weight: high
-    authority_tier: 1
-    fetch_chain:
-      - type: webfetch
-        url: https://www.anthropic.com/engineering
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:anthropic.com/engineering agent workflow {date}"
-  - name: Latent Space (Methodology)
-    category: methodology_radar_sources
-    weight: medium
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://www.latent.space/
-        surface_kind: static
-      - type: websearch_scoped
-        queries:
-          - "Latent Space AI engineering methodology {date}"
-  - name: Simon Willison (Methodology)
-    category: methodology_radar_sources
-    weight: medium
-    authority_tier: 3
-    fetch_chain:
-      - type: webfetch
-        url: https://simonwillison.net/
-        surface_kind: feed
-      - type: websearch_scoped
-        queries:
-          - "site:simonwillison.net agentic coding {date}"
-  - name: GitHub spec-kit
-    category: methodology_radar_sources
-    weight: medium
-    authority_tier: 2
-    fetch_chain:
-      - type: github_releases
-        repo: github/spec-kit
-      - type: websearch_scoped
-        queries:
-          - "spec-driven development spec-kit {date}"
-
-methodology_search_queries:
-  - "spec-driven development AI agent {date}"
-  - "harness engineering LLM agent {date}"
-  - "loop engineering agent {date}"
-  - "context engineering {date}"
-  - "agentic coding workflow methodology {date}"
-  - "spec-kit {date}"
-
-# 核心源清单：fetch_chain 全层失败 ≥4 时中止运行（约 50% 容错率，含 2 家 CN 一级厂商）
-# hard_data 不入 core_sources：失败时 market_signals 走 empty_message，不阻塞日报。
-core_sources:
-  - OpenAI
-  - Anthropic
-  - Google DeepMind
-  - Anthropic Claude Code
-  - OpenAI Codex
-  - Google Gemini CLI
-  - DeepSeek
-  - 阿里 Qwen
+open_search_queries:
+  models_pricing:
+    - "frontier LLM model release benchmark Artificial Analysis {yesterday} {date}"
+    - "中国 开源大模型 发布 DeepSeek Qwen Kimi GLM 混元 {yesterday} {date}"
+    - "LLM API pricing cut OR model retirement {yesterday} {date}"
+  team_cloud_agents:
+    - "multiplayer AI agent shared session workspace team collaboration {yesterday} {date}"
+    - "cloud coding agent async sandbox scheduled task permissions {yesterday} {date}"
+    - "企业 团队协作 Agent 工作台 共享技能 云沙箱 发布 {yesterday} {date}"
+  super_personal_agents:
+    - "personal AI assistant persistent memory desktop computer use release {yesterday} {date}"
+    - "super agent autonomous browser file workspace release {yesterday} {date}"
+    - "个人 AI 助手 端侧 Agent 桌面代理 发布 更新 {yesterday} {date}"
+  infra_policy_security:
+    - "AI agent sandbox memory MCP harness engineering blog {yesterday} {date}"
+    - "AI export control BIS OR AI regulation data retention policy {yesterday} {date}"
+    - "AI agent framework CVE security vulnerability RCE auth bypass {yesterday} {date}"
