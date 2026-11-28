@@ -162,23 +162,36 @@ class DeliveryAttempt:
     def _save(self) -> None:
         atomic_write_json(_state_path(self.cache_dir), self.state)
 
-    def submitting(self) -> None:
+    def submitting(self, *, transport: str | None = None) -> None:
         """Persist uncertainty before SMTP can accept any content."""
         self.record_result({address: "unknown" for address in self.recipients},
-                           retries=0, error="submission_in_progress", smtp_codes={})
+                           retries=0, error="submission_in_progress", smtp_codes={},
+                           stage="data", transport=transport)
 
     def record_result(self, recipients: dict[str, str], *, retries: int,
-                      error: str | None, smtp_codes: dict[str, int]) -> None:
+                      error: str | None, smtp_codes: dict[str, int],
+                      stage: str | None = None, transport: str | None = None,
+                      exception_type: str | None = None,
+                      transport_errors: list[dict[str, str]] | None = None) -> None:
         if set(recipients) != set(self.recipients) or not set(recipients.values()) <= _RECIPIENT_STATES:
             raise ValueError("SMTP result does not cover this attempt's recipients")
         hashed = {_fingerprint(address): status for address, status in recipients.items()}
         self.entry["recipients"].update(hashed)
         self.entry["status"] = _outcome(self.entry["recipients"])
-        self.entry["attempts"][-1].update({
+        attempt_update: dict[str, Any] = {
             "recipients": hashed, "status": _outcome(hashed), "retries": retries,
             "error": error, "smtp_codes": {_fingerprint(address): code for address, code in smtp_codes.items()},
             "updated_at": datetime.now(timezone.utc).isoformat(),
-        })
+        }
+        if stage is not None:
+            attempt_update["stage"] = stage
+        if transport is not None:
+            attempt_update["transport"] = transport
+        if exception_type is not None:
+            attempt_update["exception_type"] = exception_type
+        if transport_errors:
+            attempt_update["transport_errors"] = transport_errors
+        self.entry["attempts"][-1].update(attempt_update)
         if self.entry["status"] == "sent":
             self.state["sent"][self.key] = {k: self.entry[k] for k in ("subject", "html_sha256", "message_id")}
         self._save()

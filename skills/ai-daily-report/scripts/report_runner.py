@@ -50,6 +50,10 @@ def _append_run_log(run_log: Path, line: str) -> None:
         handle.write(line.rstrip() + "\n")
 
 
+def _now_shanghai_iso() -> str:
+    return datetime.now(SHANGHAI).isoformat(timespec="seconds")
+
+
 def _validate_email_env(env_path: Path) -> tuple[bool, str]:
     if not env_path.exists():
         return False, f"env file not found: {env_path}"
@@ -183,7 +187,6 @@ def _deliver_mail(
     state_dir: Path,
     state_key: str,
     run_log: Path,
-    timestamp: str,
 ) -> tuple[int, str, dict[str, Any]]:
     previously_sent = already_sent(state_dir, state_key)
     code, output = _send_mail(project_root, html_path, subject, env_path, state_dir, state_key)
@@ -210,7 +213,7 @@ def _deliver_mail(
 
     delivery_result = record_delivery_result(state_dir, state_key, html_path, outcome)
     log_label = "skip already-sent" if outcome == "skipped_existing" else outcome
-    _append_run_log(run_log, f"{timestamp} EMAIL {log_label} code={code} kind={state_key}")
+    _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL {log_label} code={code} kind={state_key}")
     if code != 0 and output:
         return code, output, delivery_result
     return code, outcome, delivery_result
@@ -401,12 +404,11 @@ def run_daily_finalize(
     for warn in seen_warnings:
         _append_run_log(run_log, f"ADVISORY {warn}")
 
-    ts = str(report.get("generated_at", target_date))
     if dry_run:
         html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="preview")
-        _append_run_log(run_log, f"{ts} PREVIEW html={html_path.name} md={md_path.name} ok")
-        _append_run_log(run_log, f"{ts} EMAIL skipped (dry-run)")
-        _append_run_log(run_log, f"{ts} END daily status=dry_run")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} PREVIEW html={html_path.name} md={md_path.name} ok")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (dry-run)")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=dry_run")
         return 0, json.dumps({"mode": "dry_run", "html": str(html_path), "md": str(md_path)}, ensure_ascii=False)
 
     html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
@@ -420,11 +422,11 @@ def run_daily_finalize(
     )
     record_seen_repos(report, project_root, today=target_date)
     cleanup_cache(project_root)
-    _append_run_log(run_log, f"{ts} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
+    _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
 
     if no_email:
-        _append_run_log(run_log, f"{ts} EMAIL skipped (no-email)")
-        _append_run_log(run_log, f"{ts} END daily status=ok")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (no-email)")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=ok")
         return 0, json.dumps({"mode": "no_email", **{k: str(v) for k, v in archived.items()}}, ensure_ascii=False)
 
     try:
@@ -437,22 +439,21 @@ def run_daily_finalize(
             state_dir,
             "daily",
             run_log,
-            ts,
         )
     except SendStateError as exc:
-        _append_run_log(run_log, f"{ts} EMAIL blocked kind=daily")
-        _append_run_log(run_log, f"{ts} END daily status=email_failed")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL blocked kind=daily")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=email_failed")
         return 5, str(exc)
 
     if mail_code != 0:
-        _append_run_log(run_log, f"{ts} END daily status=email_failed")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=email_failed")
         return mail_code, mail_msg
     truthful_mode = (
         "delivered"
         if delivery_result.get("current_revision_delivered") is True
         else ("revision_mismatch" if mail_msg == "sent" else "skipped_existing")
     )
-    _append_run_log(run_log, f"{ts} END daily status=ok")
+    _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=ok")
     return 0, json.dumps(
         {
             "mode": truthful_mode,
@@ -530,12 +531,11 @@ def run_weekly_finalize(
     if errors:
         return 1, "\n".join(errors)
 
-    ts = str(report.get("generated_at", end_date))
     if dry_run:
         html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="preview")
-        _append_run_log(run_log, f"{ts} PREVIEW html={html_path.name} md={md_path.name} ok")
-        _append_run_log(run_log, f"{ts} EMAIL skipped (dry-run)")
-        _append_run_log(run_log, f"{ts} END weekly status=dry_run")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} PREVIEW html={html_path.name} md={md_path.name} ok")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (dry-run)")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=dry_run")
         return 0, json.dumps({"mode": "dry_run", "html": str(html_path), "md": str(md_path)}, ensure_ascii=False)
 
     html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
@@ -548,11 +548,11 @@ def run_weekly_finalize(
         project_root=project_root,
     )
     cleanup_cache(project_root)
-    _append_run_log(run_log, f"{ts} ARCHIVE reports/weekly/{end_date}.{{json,html,md}} ok")
+    _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/weekly/{end_date}.{{json,html,md}} ok")
 
     if no_email:
-        _append_run_log(run_log, f"{ts} EMAIL skipped (no-email)")
-        _append_run_log(run_log, f"{ts} END weekly status=ok")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (no-email)")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=ok")
         return 0, json.dumps({"mode": "no_email", **{k: str(v) for k, v in archived.items()}}, ensure_ascii=False)
 
     subject = f"AI 周报 · {report['week_start']} ~ {end_date}"
@@ -566,22 +566,21 @@ def run_weekly_finalize(
             state_dir,
             "weekly",
             run_log,
-            ts,
         )
     except SendStateError as exc:
-        _append_run_log(run_log, f"{ts} EMAIL blocked kind=weekly")
-        _append_run_log(run_log, f"{ts} END weekly status=email_failed")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL blocked kind=weekly")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=email_failed")
         return 5, str(exc)
 
     if mail_code != 0:
-        _append_run_log(run_log, f"{ts} END weekly status=email_failed")
+        _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=email_failed")
         return mail_code, mail_msg
     truthful_mode = (
         "delivered"
         if delivery_result.get("current_revision_delivered") is True
         else ("revision_mismatch" if mail_msg == "sent" else "skipped_existing")
     )
-    _append_run_log(run_log, f"{ts} END weekly status=ok")
+    _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=ok")
     return 0, json.dumps(
         {
             "mode": truthful_mode,

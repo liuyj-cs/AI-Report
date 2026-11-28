@@ -340,3 +340,19 @@ def test_validate_weekly_rejects_false_source_days_unknown_kind_and_date_mismatc
     manifest["days"][0]["kind"] = "unknown_kind"
     errs_kind = validate_weekly(bad_weekly, manifest=manifest)
     assert any("unsupported kinds" in e for e in errs_kind)
+
+
+def test_finalize_run_log_uses_wall_clock_time_not_stale_generated_at(tmp_path):
+    code, _ = run_daily_init(tmp_path, "2026-11-28", "2026-11-28T07:06:14+08:00")
+    assert code == 0
+    manifest = json.loads((tmp_path / "cache/2026-11-28/manifest.json").read_text())
+    report = _sample_daily_payload(manifest["window"])
+    report["generated_at"] = "2026-11-28T00:01:02+08:00"
+    (tmp_path / "cache/2026-11-28/report.json").write_text(json.dumps(report, ensure_ascii=False))
+
+    code2, _ = run_daily_finalize(tmp_path, "2026-11-28", tmp_path / ".env", dry_run=False, no_email=True)
+    assert code2 == 0
+    log_lines = (tmp_path / "cache/2026-11-28/run.log").read_text(encoding="utf-8").splitlines()
+    email_lines = [line for line in log_lines if "EMAIL skipped (no-email)" in line]
+    assert len(email_lines) == 1
+    assert not email_lines[0].startswith("2026-11-28T00:01:02+08:00")
