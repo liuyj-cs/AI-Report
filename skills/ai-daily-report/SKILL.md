@@ -94,6 +94,7 @@ description: 生成 AI 行业晨报或周报（v2.0）。聚焦前沿模型与�
    .venv/bin/python skills/ai-daily-report/scripts/report_runner.py finalize-weekly --end-date {YYYY-MM-DD} --env .env
    ```
    同步归档 `reports/weekly/{end_date}.{json,html,md}`。
+   - **钉钉同步**：仅当运行在已授权的每周周报任务（或用户明确要求同步钉钉）且 `finalize-weekly` 校验通过后，按 [周报钉钉同步工作流](workflows/dingtalk-weekly.md) 将原生 `reports/weekly/{end_date}.md` 发布到「AI晨报」对应 `YYYY-MM`（按 `week_end` 归属）月份目录并回读验证。
 
 ---
 

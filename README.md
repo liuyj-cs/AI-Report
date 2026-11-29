@@ -45,6 +45,6 @@
 - `skills/ai-daily-report/schemas/`：`daily_v2.schema.json` 与 `weekly_v2.schema.json`
 - `skills/ai-daily-report/scripts/`：窗口锁定、并发预抓取、硬数据 delta、结构校验、双格式渲染、归档、SMTP 幂等发信与钉钉回读校验
 - `skills/ai-daily-report/templates/`：`daily.{html,md}.j2` 与 `weekly.{html,md}.j2`
-- `skills/ai-daily-report/workflows/dingtalk-daily.md`：每日授权晨报同步钉钉 `AI晨报/YYYY-MM/` 规范
+- `skills/ai-daily-report/workflows/`：`dingtalk-daily.md`（每日授权晨报）与 `dingtalk-weekly.md`（每周授权周报）同步钉钉 `AI晨报/YYYY-MM/` 规范
 - `reports/{daily,weekly}/`：持久化归档产物（`.json`、`.html`、`.md`）
 - `cache/`：当日预抓快照与 14 天滚动缓存；`cache/delivery_state/` 与 `cache/seen_repos.json` 持久保留，不随普通缓存清理删除

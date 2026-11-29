@@ -228,3 +228,93 @@ def test_sparse_daily_hides_empty_sections_and_renumbers_cleanly(tmp_path):
     assert "模型与算力定价" not in html_text
     assert "Super Agent" not in html_text
     assert _extract_html_headings(html_text) == _extract_md_headings(md_text)
+
+
+def test_weekly_render_html_md_outline_and_dingtalk_strict_validation(tmp_path):
+    weekly = {
+        "version": "2.0",
+        "type": "weekly",
+        "week_start": "2026-11-22",
+        "week_end": "2026-11-28",
+        "generated_at": "2026-11-29T08:25:00+08:00",
+        "source_days": {
+            "used": ["2026-11-28"],
+            "fallback_md": [],
+            "missing": ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"],
+        },
+        "coverage_note": "覆盖 1 日本地日报与 6 日周级补查。",
+        "weekly_themes": [
+            {"theme": "自研推理芯片进入公开基准", "synthesis": "延迟 < 10 ms 且性价比提升。", "key_events": ["Trainium3 登榜"]}
+        ],
+        "models_update": [
+            {
+                "tier_label": "算力底座",
+                "headline": "Trainium3 AgentX 实测",
+                "changes": "744B FP4 性价比领先 2.28 倍。",
+                "routing_implication": "多云采购纳入压测。",
+                "sources": [{"title": "SemiAnalysis", "url": "https://example.test/t3", "date": "2026-11-27"}],
+            }
+        ],
+        "agent_tracks": {
+            "team_cloud": {
+                "headline_trend": "后台常驻自动化加速。",
+                "updates": [
+                    {
+                        "product": "Dust",
+                        "what_happened": "支持 blockedActions 暂停检测。",
+                        "takeaway": "显式暴露人工审批阻塞态。",
+                        "url": "https://example.test/dust",
+                        "date": "2026-11-26",
+                    }
+                ],
+            },
+            "super_agent": {"headline_trend": "", "updates": []},
+            "personal_agent": {"headline_trend": "", "updates": []},
+            "coding_agent": {"headline_trend": "", "updates": []},
+            "infra_practice": {"headline_trend": "", "updates": []},
+        },
+        "deep_reads": [
+            {
+                "title": "Messages API 迁至 Rust",
+                "source_name": "Anthropic",
+                "url": "https://example.test/rust",
+                "summary": "影子流量验证零停机迁移，CPU 降 70%。",
+                "engineering_takeaway": "先搭验证闭环再大规模重构。",
+                "applicability": "adopt_now",
+            }
+        ],
+        "next_week_focus": {
+            "risks": [
+                {
+                    "title": "第三方 Skill 外发风险",
+                    "impact": "默认远端上报可能泄露源码。",
+                    "url": "https://example.test/risk",
+                    "date": "2026-11-28",
+                }
+            ],
+            "next_actions": [
+                {"title": "审计外部 Skill", "kind": "guard", "detail": "排查隐式外域上报并收紧出站白名单。"}
+            ],
+        },
+    }
+    html_path, md_path = render_bundle(weekly, output_dir=tmp_path, stem="weekly-full")
+    html_text = html_path.read_text(encoding="utf-8")
+    md_text = md_path.read_text(encoding="utf-8")
+
+    html_headings = _extract_html_headings(html_text)
+    md_headings = _extract_md_headings(md_text)
+    assert html_headings == md_headings
+
+    blocks_payload = {
+        "success": True,
+        "hasMore": False,
+        "blocks": [
+            {"blockType": "heading", "element": {"heading": {"level": f"heading-{lvl}", "text": txt}}}
+            for lvl, txt in html_headings
+        ],
+    }
+    validate_heading_outline(html_path, blocks_payload)
+    validate_readback_text(md_path, {"success": True, "markdown": md_text})
+
+    with pytest.raises(ValueError, match="differs"):
+        validate_readback_text(md_path, {"success": True, "markdown": md_text.replace("延迟 < 10 ms", "延迟 > 10 ms")})
