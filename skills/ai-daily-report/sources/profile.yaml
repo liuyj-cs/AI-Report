@@ -1,20 +1,30 @@
-# AIReport v2.0 读者画像：用于内容取舍、赛道归属与产品启示判断。
+# AIReport v2.0 读者画像：面向负责公司 AI 提效落地、Token 网关治理与对外云/协作 Agent 产品规划的技术负责人。
 
 focus_axes:
-  - id: model_and_routing
-    name: 前沿模型与算力路由
-    description: 关注主力模型（OpenAI / Anthropic / Google / DeepSeek / Qwen / Kimi / GLM / 混元等）的真实能力突破、编码/Agent 基准、API 价格变化、上下文与工具调用稳定性，以及影响国内可用性与合规的出口/数据规则。
   - id: agent_products_and_platform
-    name: Agent 产品与工程底座演进
-    description: 关注团队协作与云端异步 Agent、Super Agent 长任务工作台、Personal Agent 个人持续助手、编程与研发 Agent 的产品机制迭代，以及云沙箱、团队/个人记忆、MCP/A2A 与可观测性等工程底座。
+    name: 云端、团队协作与个人 Agent 演进（核心主轴）
+    description: 重点跟踪团队协作与云端异步 Agent、Super Agent 云工作台、Personal Agent 跨端持续助手的产品机制迭代（涵盖大厂生态、Perplexity/Kortix/Dust 等标杆独角兽，以及 Superconductor/Omnigent/Cindy 等早期黑马），兼顾可迁移的云沙箱、记忆与 MCP/A2A 工程底座；本地 Coding CLI 与本地 Harness 收敛为高门槛选编。
+  - id: model_and_routing
+    name: 中美前沿模型与全司 Token 路由底座（稳态基础）
+    description: 持续跟踪美国（OpenAI / Anthropic / Google / xAI）与中国（DeepSeek / Qwen / Kimi / GLM / 豆包 Seed / 混元 / MiniMax）前沿实验室的主干模型能力突破、编码/Agent 基准、官方及主流路由价格、Prompt Cache 效率与上下文/合规规则。
+
+decision_lenses:
+  - id: internal_efficiency_and_gateway
+    name: 对内 AI 提效与网关治理
+    focus: 跨研发与非研发业务团队的协作流落地空间、无人值守任务按时验收率与人工介入成本、全司 Token 路由分层与前缀缓存降本、第三方 Skill/MCP 与模型权重安全门禁。
+  - id: external_cloud_collab_product
+    name: 对外云与团队协作产品参考
+    focus: 多人同会话/共享云盘与分叉协同、后台常驻执行与阻塞态审批接管、多底层 Agent 统一控制面（Meta-Harness）、席位 vs 共享积分 vs 算力四层拆账等商业模式与开源/闭源边界。
 
 priority_questions:
-  - 多人协作如何解决同一会话上下文延续、运行态共享、凭据隔离与权限边界？
-  - 团队资产如何沉淀与交接（人走资产留、Skill 共享、额度共池与成本归集）？
-  - 云端异步与长任务如何处理环境生命周期、断线恢复、人工接管与交付验收？
-  - 商业模式与开源边界如何演化（按席位 vs 共池积分 vs 云机按秒计费，开源许可限制与闭源化）？
-  - 模型与工具在真实复杂任务上的性价比、幻觉/退步反例与可迁移性如何？
+  - 团队敢把哪类重复或跨角色任务交给云端 Agent 持续运行？如何闭环触发、等待人工审批阻塞、共享产物与完工验收？
+  - 多底层 Agent 控制面与多人工作区（如 Superconductor、Omnigent、Warp Oz、Kortix、Dust）如何处理上下文延续、凭据隔离、预算上限与跨端接管？
+  - 非研发业务团队如何低门槛复用团队 Skill 与工作流（如录屏教任务、语义层统一口径、任务收件箱协办）？
+  - 商业化计费与成本结构如何演化（席位订阅、团队共池积分、模型/算力/工具拆账、混合账号池故障转移，以及开源转闭源边界）？
+  - 中美主力模型在复杂长任务上的真实性价比、缓存红利、隐性退化/施压欺骗反例与网关路由切换点在哪里？
 
 exclude_noise:
-  - 与模型能力或 Agent 平台机制无关的纯垂直行业新闻（医疗临床、法律文书、供应链、本地生活/宠物预约等），除非其交互或架构具有通用产品借鉴意义。
-  - 缺乏版本增量、无实际能力/可用性变化的产品宣传稿、老版本翻炒、纯社区口水帖与无实质影响的常规小补丁。
+  - 非中美区域模型（region="Other"）的常规训练计划、地方语种适配或一般性融资宣传；仅当出现新架构范式且显著改变路由成本（如零输出 Token 决策模型）或登顶全球主流基准时例外收录。
+  - 本地 Coding CLI / IDE 与本地 Harness 的常规小版本补丁（日常 alpha/rc 修补、快捷键/UI 微调、例行增删模型 ID），仅保留向 PR 自动审查放行、云端后台委托、自适应 CI 降本延伸的重要变化。
+  - OpenRouter 等聚合平台上开源权重因第三方小供应商挂单切换引发的瞬时地板价毛刺（须核实厂商官方标价后再定性调价），以及把单点自报增长倍数直接外推为“产品留存已跑通”的过度推断。
+  - 与模型能力或通用 Agent 协作机制无关的纯垂直行业套壳新闻（医疗临床、法律文书、本地生活预约等）。

@@ -100,8 +100,8 @@ def build_daily_view(report: dict[str, Any]) -> dict[str, Any]:
 
     sections: list[dict[str, Any]] = []
     candidates = [
-        ("models", "模型与算力定价", has_models),
         ("agents", "Agent 产品演进", has_agents),
+        ("models", "模型与算力定价", has_models),
         ("infra", "Agent 底座、记忆与工程实践", has_infra),
         ("signals", "风险合规、观点与可试启示", has_signals),
     ]
@@ -145,9 +145,9 @@ def build_weekly_view(report: dict[str, Any]) -> dict[str, Any]:
     sections: list[dict[str, Any]] = []
     candidates = [
         ("themes", "本周核心趋势主线", bool(report.get("weekly_themes"))),
-        ("models", "模型格局与路由坐标更新", bool(models_update)),
         ("agents", "Agent 赛道与底座周度演进", bool(active_tracks)),
-        ("deep_reads", "本周值得深读与借鉴", bool(deep_reads)),
+        ("deep_reads", "本周产品深拆与工程借鉴", bool(deep_reads)),
+        ("models", "模型格局与路由坐标更新", bool(models_update)),
         ("focus", "风险合规与下周重点", bool(risks or next_actions)),
     ]
     idx = 0

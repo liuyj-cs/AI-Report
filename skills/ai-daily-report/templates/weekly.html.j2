@@ -115,6 +115,7 @@
   <header>
     <h1>AI 周报</h1>
     <div class="meta">周期 {{ report.week_start }} ~ {{ report.week_end }}</div>
+    <div class="meta">纳入日报：{{ report.source_days.used | join('，') }}{% if report.source_days.fallback_md %}（Markdown 回退：{{ report.source_days.fallback_md | join('，') }}）{% endif %}{% if report.source_days.missing %} ｜ 缺失日：{{ report.source_days.missing | join('，') }}{% endif %}</div>
   </header>
 
   <nav class="toc" aria-label="目录">
@@ -141,22 +142,6 @@
   </section>
   {% endif %}
 
-  {% if "models" in view.section_map %}
-  {% set sec = view.section_map["models"] %}
-  <section id="sec-models">
-    <h2>{{ sec.num }}、{{ sec.title }}</h2>
-    {% for m in view.models_update %}
-    <article class="card">
-      <span class="tag tag-accent">{{ m.tier_label }}</span>
-      <h3>{{ m.headline }}</h3>
-      <p>{{ m.changes }}</p>
-      <p class="takeaway">路由与选型影响：{{ m.routing_implication }}</p>
-      <div class="source-line">来源：{% for s in m.sources %}<a href="{{ s.url }}">{{ s.date }} {{ s.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</div>
-    </article>
-    {% endfor %}
-  </section>
-  {% endif %}
-
   {% if "agents" in view.section_map %}
   {% set sec = view.section_map["agents"] %}
   <section id="sec-agents">
@@ -178,15 +163,31 @@
 
   {% if "deep_reads" in view.section_map %}
   {% set sec = view.section_map["deep_reads"] %}
-  <section id="sec-deep-reads">
+  <section id="sec-deep_reads">
     <h2>{{ sec.num }}、{{ sec.title }}</h2>
     {% for dr in view.deep_reads %}
     <article class="card">
       <span class="tag tag-accent">{{ applicability_labels[dr.applicability] }}</span>
       <h3>{{ dr.title }}</h3>
       <p>{{ dr.summary }}</p>
-      <p class="takeaway">工程借鉴：{{ dr.engineering_takeaway }}</p>
+      <p class="takeaway">核心借鉴：{{ dr.engineering_takeaway }}</p>
       <div class="source-line">{{ dr.source_name }} · <a href="{{ dr.url }}">深读原文</a></div>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if "models" in view.section_map %}
+  {% set sec = view.section_map["models"] %}
+  <section id="sec-models">
+    <h2>{{ sec.num }}、{{ sec.title }}</h2>
+    {% for m in view.models_update %}
+    <article class="card">
+      <span class="tag tag-accent">{{ m.tier_label }}</span>
+      <h3>{{ m.headline }}</h3>
+      <p>{{ m.changes }}</p>
+      <p class="takeaway">路由与选型影响：{{ m.routing_implication }}</p>
+      <div class="source-line">来源：{% for s in m.sources %}<a href="{{ s.url }}">{{ s.date }} {{ s.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</div>
     </article>
     {% endfor %}
   </section>
@@ -220,7 +221,6 @@
   {% endif %}
 
   <footer>
-    <div>纳入日报：{{ report.source_days.used | join('，') }}{% if report.source_days.fallback_md %}（Markdown 回退：{{ report.source_days.fallback_md | join('，') }}）{% endif %}{% if report.source_days.missing %} ｜ 缺失日：{{ report.source_days.missing | join('，') }}{% endif %}</div>
     <div>覆盖说明：{{ report.coverage_note }}</div>
     <div>生成时间：{{ report.generated_at }}</div>
   </footer>

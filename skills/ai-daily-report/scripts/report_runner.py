@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import date, datetime, timedelta
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -39,8 +40,7 @@ def _load_json(path: Path) -> dict[str, Any]:
 
 
 def _write_json(path: Path, payload: Any) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(path, payload)
     return path
 
 
@@ -148,6 +148,35 @@ def _resolve_delivery_state_dir(project_root: Path, kind: str, date_tag: str, ca
             atomic_write_json(new_path, legacy_state)
             legacy_path.replace(cache_dir / "send_state.migrated.json")
     return state_dir
+
+
+def _should_reuse_pending_archived_bundle(
+    project_root: Path,
+    kind: str,
+    date_tag: str,
+    report: dict[str, Any],
+    state_dir: Path,
+) -> dict[str, Path] | None:
+    """Reuse existing archived bundle when resuming a partial/not_submitted SMTP delivery of identical JSON."""
+    state = load_send_state(state_dir)
+    if state["sent"].get(kind):
+        return None
+    pending = state.get("deliveries", {}).get(kind)
+    if not isinstance(pending, dict) or pending.get("status") not in {"partial", "not_submitted"}:
+        return None
+    dst_dir = project_root / "reports" / kind
+    existing = {ext: dst_dir / f"{date_tag}.{ext}" for ext in ("json", "html", "md")}
+    if not all(p.exists() for p in existing.values()):
+        return None
+    try:
+        same_report = _load_json(existing["json"]) == report
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not same_report:
+        return None
+    if hashlib.sha256(existing["html"].read_bytes()).hexdigest() == pending.get("html_sha256"):
+        return existing
+    return None
 
 
 def _send_mail(
@@ -327,7 +356,7 @@ def _snapshot_observed_for_day(snapshot: dict[str, Any] | None, target_date: str
     return True
 
 
-def run_daily_prefetch(project_root: Path, target_date: str) -> tuple[int, str]:
+def run_daily_prefetch(project_root: Path, target_date: str, *, force: bool = False) -> tuple[int, str]:
     cache_dir = project_root / "cache" / target_date
     manifest_path = cache_dir / "manifest.json"
     if not manifest_path.exists():
@@ -335,32 +364,107 @@ def run_daily_prefetch(project_root: Path, target_date: str) -> tuple[int, str]:
     manifest = _load_json(manifest_path)
     if manifest.get("date") != target_date:
         return 1, f"manifest.date {manifest.get('date')!r} != CLI date {target_date!r}"
+
+    archived_report = project_root / "reports" / "daily" / f"{target_date}.json"
+    if archived_report.exists() and not force:
+        return (
+            1,
+            f"daily report for {target_date} is already archived ({archived_report}); "
+            "pass --force to write an isolated re-prefetch without overwriting archived evidence",
+        )
+
     whitelist = _load_yaml(SOURCES_DIR / "whitelist.yaml")
     raw_payload, snapshot = run_prefetch(whitelist, manifest["window"], target_date)
-    _write_json(cache_dir / "prefetch_raw.json", raw_payload)
-    today_str = datetime.now(SHANGHAI).date().isoformat()
-    historical_skipped = False
-    if target_date == today_str and snapshot is not None and _snapshot_observed_for_day(snapshot, target_date):
-        _write_json(cache_dir / "hard_data_snapshot.json", snapshot)
-        dcode, dmsg = run_hard_data_delta(project_root, target_date)
-        if dcode != 0:
-            return dcode, dmsg
-    else:
-        historical_skipped = snapshot is not None
-        if load_snapshot(project_root, target_date) is not None:
+    seen_repos = load_seen_repos(project_root)
+
+    with locked_ledger(manifest_path):
+        if archived_report.exists():
+            if not force:
+                return (
+                    1,
+                    f"daily report for {target_date} was archived while prefetch was running ({archived_report}); "
+                    "pass --force to write an isolated re-prefetch without overwriting archived evidence",
+                )
+            # Preserve original archived prefetch/snapshot/delta evidence untouched; write isolated comparison files.
+            stamp = datetime.now(SHANGHAI).strftime("%H%M%S")
+            isolated_dir = cache_dir / f"reprefetch-{stamp}"
+            counter = 1
+            while isolated_dir.exists():
+                counter += 1
+                isolated_dir = cache_dir / f"reprefetch-{stamp}-{counter}"
+            _write_json(isolated_dir / "prefetch_raw.json", raw_payload)
+            today_str = datetime.now(SHANGHAI).date().isoformat()
+            isolated_deltas: list[dict[str, Any]] | None = None
+            if target_date == today_str and snapshot is not None and _snapshot_observed_for_day(snapshot, target_date):
+                _write_json(isolated_dir / "hard_data_snapshot.json", snapshot)
+                prev_pair = find_previous_snapshot(project_root, target_date)
+                prev_date = prev_pair[0] if prev_pair else None
+                prev_payload = prev_pair[1] if prev_pair else None
+                isolated_deltas = compute_hard_data_delta(
+                    prev_payload, snapshot, prev_date=prev_date, curr_date=target_date
+                )
+                _write_json(
+                    isolated_dir / "hard_data_delta.json",
+                    {
+                        "version": "2.0",
+                        "date": target_date,
+                        "baseline_date": prev_date,
+                        "deltas": isolated_deltas,
+                    },
+                )
+            digest_md = format_prefetch_digest(
+                raw_payload,
+                whitelist,
+                target_date,
+                hard_data_deltas=isolated_deltas,
+                seen_repos=seen_repos,
+            )
+            digest_path = isolated_dir / "prefetch_digest.md"
+            digest_path.write_text(digest_md, encoding="utf-8")
+            _append_run_log(
+                cache_dir / "run.log",
+                f"REPREFETCH_ISOLATED dir={isolated_dir.name} sources={len(raw_payload['sources'])} ok",
+            )
+            return 0, str(digest_path)
+
+        _write_json(cache_dir / "prefetch_raw.json", raw_payload)
+        today_str = datetime.now(SHANGHAI).date().isoformat()
+        historical_skipped = False
+        if target_date == today_str and snapshot is not None and _snapshot_observed_for_day(snapshot, target_date):
+            _write_json(cache_dir / "hard_data_snapshot.json", snapshot)
             dcode, dmsg = run_hard_data_delta(project_root, target_date)
             if dcode != 0:
                 return dcode, dmsg
         else:
-            (cache_dir / "hard_data_delta.json").unlink(missing_ok=True)
-    digest_md = format_prefetch_digest(raw_payload, whitelist, target_date)
-    digest_path = cache_dir / "prefetch_digest.md"
-    digest_path.write_text(digest_md, encoding="utf-8")
-    _append_run_log(
-        cache_dir / "run.log",
-        f"PREFETCH sources={len(raw_payload['sources'])} historical_snapshot_skipped={historical_skipped} ok",
-    )
-    return 0, str(digest_path)
+            historical_skipped = snapshot is not None
+            if load_snapshot(project_root, target_date) is not None:
+                dcode, dmsg = run_hard_data_delta(project_root, target_date)
+                if dcode != 0:
+                    return dcode, dmsg
+            else:
+                (cache_dir / "hard_data_delta.json").unlink(missing_ok=True)
+
+        deltas_for_digest: list[dict[str, Any]] | None = None
+        delta_path = cache_dir / "hard_data_delta.json"
+        if delta_path.exists():
+            try:
+                deltas_for_digest = _load_json(delta_path).get("deltas")
+            except (OSError, json.JSONDecodeError):
+                deltas_for_digest = None
+        digest_md = format_prefetch_digest(
+            raw_payload,
+            whitelist,
+            target_date,
+            hard_data_deltas=deltas_for_digest,
+            seen_repos=seen_repos,
+        )
+        digest_path = cache_dir / "prefetch_digest.md"
+        digest_path.write_text(digest_md, encoding="utf-8")
+        _append_run_log(
+            cache_dir / "run.log",
+            f"PREFETCH sources={len(raw_payload['sources'])} historical_snapshot_skipped={historical_skipped} ok",
+        )
+        return 0, str(digest_path)
 
 
 def run_daily_finalize(
@@ -385,52 +489,73 @@ def run_daily_finalize(
     if not manifest_path.exists():
         return 1, f"missing {manifest_path}"
 
-    report = _load_json(report_path)
-    manifest = _load_json(manifest_path)
-    if manifest.get("date") != target_date or report.get("date") != target_date:
-        return 1, f"CLI date {target_date!r} does not match manifest/report date ({manifest.get('date')!r}, {report.get('date')!r})"
-    delta_path = cache_dir / "hard_data_delta.json"
-    deltas: list[dict[str, Any]] = []
-    if delta_path.exists() and (not (cache_dir / "hard_data_snapshot.json").exists() or load_snapshot(project_root, target_date) is not None):
-        delta_payload = _load_json(delta_path)
-        if delta_payload.get("date") == target_date:
-            deltas = delta_payload.get("deltas") or []
-
-    errors = validate_daily(report, manifest=manifest, hard_data_deltas=deltas)
-    if errors:
-        return 1, "\n".join(errors)
-
-    seen_warnings = check_seen_repos(report, load_seen_repos(project_root), today=target_date)
-    for warn in seen_warnings:
-        _append_run_log(run_log, f"ADVISORY {warn}")
-
-    if dry_run:
-        html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="preview")
-        _append_run_log(run_log, f"{_now_shanghai_iso()} PREVIEW html={html_path.name} md={md_path.name} ok")
-        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (dry-run)")
-        _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=dry_run")
-        return 0, json.dumps({"mode": "dry_run", "html": str(html_path), "md": str(md_path)}, ensure_ascii=False)
-
-    html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
-    archived = archive_bundle(
-        "daily",
-        target_date,
-        json_path=report_path,
-        html_path=html_path,
-        md_path=md_path,
-        project_root=project_root,
-    )
-    record_seen_repos(report, project_root, today=target_date)
-    cleanup_cache(project_root)
-    _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
-
-    if no_email:
-        _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (no-email)")
-        _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=ok")
-        return 0, json.dumps({"mode": "no_email", **{k: str(v) for k, v in archived.items()}}, ensure_ascii=False)
-
     try:
-        state_dir = _resolve_delivery_state_dir(project_root, "daily", target_date, cache_dir)
+        with locked_ledger(manifest_path):
+            if not report_path.exists():
+                return 1, f"missing {report_path}"
+            if not manifest_path.exists():
+                return 1, f"missing {manifest_path}"
+            report = _load_json(report_path)
+            manifest = _load_json(manifest_path)
+            if manifest.get("date") != target_date or report.get("date") != target_date:
+                return 1, f"CLI date {target_date!r} does not match manifest/report date ({manifest.get('date')!r}, {report.get('date')!r})"
+            delta_path = cache_dir / "hard_data_delta.json"
+            deltas: list[dict[str, Any]] = []
+            if delta_path.exists() and (not (cache_dir / "hard_data_snapshot.json").exists() or load_snapshot(project_root, target_date) is not None):
+                delta_payload = _load_json(delta_path)
+                if delta_payload.get("date") == target_date:
+                    deltas = delta_payload.get("deltas") or []
+
+            errors = validate_daily(report, manifest=manifest, hard_data_deltas=deltas)
+            if errors:
+                return 1, "\n".join(errors)
+
+            seen_warnings = check_seen_repos(report, load_seen_repos(project_root), today=target_date)
+            for warn in seen_warnings:
+                _append_run_log(run_log, f"ADVISORY {warn}")
+
+            if dry_run:
+                html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="preview")
+                _append_run_log(run_log, f"{_now_shanghai_iso()} PREVIEW html={html_path.name} md={md_path.name} ok")
+                _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (dry-run)")
+                _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=dry_run")
+                return 0, json.dumps({"mode": "dry_run", "html": str(html_path), "md": str(md_path)}, ensure_ascii=False)
+
+            if no_email:
+                html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
+                archived = archive_bundle(
+                    "daily",
+                    target_date,
+                    json_path=report_path,
+                    html_path=html_path,
+                    md_path=md_path,
+                    project_root=project_root,
+                )
+                record_seen_repos(report, project_root, today=target_date)
+                cleanup_cache(project_root)
+                _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
+                _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (no-email)")
+                _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=ok")
+                return 0, json.dumps({"mode": "no_email", **{k: str(v) for k, v in archived.items()}}, ensure_ascii=False)
+
+            state_dir = _resolve_delivery_state_dir(project_root, "daily", target_date, cache_dir)
+            reused = _should_reuse_pending_archived_bundle(project_root, "daily", target_date, report, state_dir)
+            if reused is not None:
+                archived = reused
+                _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reused pending revision reports/daily/{target_date}.html")
+            else:
+                html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
+                archived = archive_bundle(
+                    "daily",
+                    target_date,
+                    json_path=report_path,
+                    html_path=html_path,
+                    md_path=md_path,
+                    project_root=project_root,
+                )
+                record_seen_repos(report, project_root, today=target_date)
+                cleanup_cache(project_root)
+                _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
         mail_code, mail_msg, delivery_result = _deliver_mail(
             project_root,
             archived["html"],
@@ -538,19 +663,18 @@ def run_weekly_finalize(
         _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=dry_run")
         return 0, json.dumps({"mode": "dry_run", "html": str(html_path), "md": str(md_path)}, ensure_ascii=False)
 
-    html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
-    archived = archive_bundle(
-        "weekly",
-        end_date,
-        json_path=report_path,
-        html_path=html_path,
-        md_path=md_path,
-        project_root=project_root,
-    )
-    cleanup_cache(project_root)
-    _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/weekly/{end_date}.{{json,html,md}} ok")
-
     if no_email:
+        html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
+        archived = archive_bundle(
+            "weekly",
+            end_date,
+            json_path=report_path,
+            html_path=html_path,
+            md_path=md_path,
+            project_root=project_root,
+        )
+        cleanup_cache(project_root)
+        _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/weekly/{end_date}.{{json,html,md}} ok")
         _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (no-email)")
         _append_run_log(run_log, f"{_now_shanghai_iso()} END weekly status=ok")
         return 0, json.dumps({"mode": "no_email", **{k: str(v) for k, v in archived.items()}}, ensure_ascii=False)
@@ -558,6 +682,22 @@ def run_weekly_finalize(
     subject = f"AI 周报 · {report['week_start']} ~ {end_date}"
     try:
         state_dir = _resolve_delivery_state_dir(project_root, "weekly", end_date, cache_dir)
+        reused = _should_reuse_pending_archived_bundle(project_root, "weekly", end_date, report, state_dir)
+        if reused is not None:
+            archived = reused
+            _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reused pending revision reports/weekly/{end_date}.html")
+        else:
+            html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
+            archived = archive_bundle(
+                "weekly",
+                end_date,
+                json_path=report_path,
+                html_path=html_path,
+                md_path=md_path,
+                project_root=project_root,
+            )
+            cleanup_cache(project_root)
+            _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/weekly/{end_date}.{{json,html,md}} ok")
         mail_code, mail_msg, delivery_result = _deliver_mail(
             project_root,
             archived["html"],
@@ -605,6 +745,7 @@ def main() -> int:
 
     p_pf = sub.add_parser("prefetch-daily")
     p_pf.add_argument("--date", required=True)
+    p_pf.add_argument("--force", action="store_true")
 
     p_hd = sub.add_parser("hard-data-delta")
     p_hd.add_argument("--date", required=True)
@@ -630,7 +771,7 @@ def main() -> int:
     if args.cmd == "init-daily":
         code, msg = run_daily_init(root, args.date, args.now)
     elif args.cmd == "prefetch-daily":
-        code, msg = run_daily_prefetch(root, args.date)
+        code, msg = run_daily_prefetch(root, args.date, force=args.force)
     elif args.cmd == "hard-data-delta":
         code, msg = run_hard_data_delta(root, args.date)
     elif args.cmd == "finalize-daily":

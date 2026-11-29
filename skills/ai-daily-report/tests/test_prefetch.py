@@ -260,3 +260,222 @@ def test_hn_overflow_timestamp_and_aihot_missing_cursor_and_openrouter_blank_id(
     assert by_name["HN"]["items"][0]["published_at"] is None
     assert by_name["OpenRouter"]["status"] == "error"
     assert snapshot is None
+
+
+def test_markdown_changelog_dust_multi_entry_and_perplexity_month_only():
+    window = compute_daily_window("2026-11-28", "2026-11-28T09:00:00+08:00", prev_window_end=None)
+    dust_md = (
+        "> ## Documentation Index\n> Fetch https://docs.dust.tt/llms.txt\n\n# Changelog\n\n"
+        "**November 27, 2026**\n\n## Sessions & Workspace\n\n### Session workspace tab redesign\n\nEqual dynamic widths.\n\n"
+        "**November 26th, 2026**\n\n## Sessions & Workspace\n\n### Workspace quick switcher\n\nFast keyboard jump.\n\n"
+        "**November 26th, 2026**\n\n## Edit Dust documents from external MCP clients\n\n"
+        "External MCP clients can edit Dust docs with version history.\n\n"
+        "**November 26th, 2026**\n\n## Detect paused agents in the Dust MCP server\n\n"
+        "Added blockedActions field for human approval checkpoints.\n"
+    )
+    pplx_md = (
+        "# Changelog\n\n**November 2026**\n\n**Perplexity API MCP Server: `perplexity_context` tool**\n\n"
+        "Hosted MCP server now supports perplexity_context.\n"
+    )
+    whitelist = {
+        "team_cloud_agents": [
+            {
+                "name": "Dust Changelog",
+                "adapter": "markdown_changelog",
+                "url": "https://docs.dust.tt/docs/changelog.md",
+                "focus_note": "MCP 协同与阻塞审批",
+                "fallback_query": "dust changelog {date}",
+            },
+            {
+                "name": "Perplexity Changelog",
+                "adapter": "markdown_changelog",
+                "url": "https://docs.perplexity.ai/docs/resources/changelog.md",
+                "fallback_query": "perplexity changelog {date}",
+            },
+        ],
+    }
+
+    def handler(url, _h, _t):
+        if "dust.tt" in url:
+            return FakeResponse(200, text=dust_md)
+        if "perplexity.ai" in url:
+            return FakeResponse(200, text=pplx_md)
+        raise AssertionError(f"unexpected {url}")
+
+    raw, _ = run_prefetch(whitelist, window, "2026-11-28", session=FakeSession(handler))
+    by_name = {s["name"]: s for s in raw["sources"]}
+    assert by_name["Dust Changelog"]["status"] == "ok"
+    assert len(by_name["Dust Changelog"]["items"]) == 4
+    assert all(it["url"] == "https://docs.dust.tt/docs/changelog" for it in by_name["Dust Changelog"]["items"])
+    dates = [it["published_at"] for it in by_name["Dust Changelog"]["items"]]
+    assert dates == ["2026-11-27", "2026-11-26", "2026-11-26", "2026-11-26"]
+    assert "Sessions & Workspace: Workspace quick switcher" in [it["title"] for it in by_name["Dust Changelog"]["items"]]
+
+    assert by_name["Perplexity Changelog"]["status"] == "month_only_needs_search"
+    assert len(by_name["Perplexity Changelog"]["items"]) == 1
+
+    digest = format_prefetch_digest(raw, whitelist, "2026-11-28")
+    assert "Edit Dust documents from external MCP clients" in digest
+    assert "Detect paused agents in the Dust MCP server" in digest
+    assert "Perplexity Changelog" in digest and "month_only_needs_search" in digest
+
+
+def test_github_releases_filters_auto_builds_and_undated_html_triggers_search():
+    window = compute_daily_window("2026-11-29", "2026-11-29T08:30:00+08:00", prev_window_end="2026-11-28T15:00:00+08:00")
+    whitelist = {
+        "team_cloud_agents": [
+            {
+                "name": "Omnigent",
+                "adapter": "github_releases",
+                "repo": "omnigent-ai/omnigent",
+                "focus_note": "Meta-Harness 多人协作",
+                "fallback_query": "omnigent {date}",
+            },
+            {
+                "name": "Static Nav Docs",
+                "adapter": "html",
+                "url": "https://example.com/docs",
+                "fallback_query": "static docs {date}",
+            },
+        ],
+        "aggregators_hard_data": [
+            {
+                "name": "GitHub Trending",
+                "adapter": "html",
+                "url": "https://github.com/trending",
+                "allow_undated_html": True,
+            }
+        ],
+    }
+    nav_html = "<html><body>" + " ".join(["word"] * 50) + "<a href='/docs/enterprise'>Enterprise Setup Guide</a></body></html>"
+    trending_html = (
+        "<html><body>"
+        + " ".join(["word"] * 50)
+        + "<article><h2><a href='https://github.com/omnigent-ai/omnigent'>omnigent-ai / omnigent</a></h2></article>"
+        + "<article><h2><a href='https://github.com/tobi/qmd'>tobi / qmd</a></h2></article>"
+        + "</body></html>"
+    )
+    gh_releases = [
+        {"tag_name": "v0.23.1.dev20261129", "name": "v0.23.1.dev20261129", "published_at": "2026-11-29T01:00:00Z", "body": "nightly"},
+        {"tag_name": "canary.20261129", "name": "canary build", "published_at": "2026-11-29T00:30:00Z", "body": "canary"},
+        {"tag_name": "dev-latest", "name": "dev-latest", "published_at": "2026-11-29T00:10:00Z", "body": "mutable"},
+        {"tag_name": "v0.23.0-beta.1", "name": "v0.23.0-beta.1", "published_at": "2026-11-28T23:00:00Z", "body": "Omnibox cloud sandbox"},
+    ]
+
+    def handler(url, _h, _t):
+        if "repos/omnigent-ai/omnigent/releases" in url:
+            return FakeResponse(200, json_data=gh_releases)
+        if "example.com/docs" in url:
+            return FakeResponse(200, text=nav_html)
+        if "github.com/trending" in url:
+            return FakeResponse(200, text=trending_html)
+        raise AssertionError(f"unexpected {url}")
+
+    raw, _ = run_prefetch(whitelist, window, "2026-11-29", session=FakeSession(handler))
+    by_name = {s["name"]: s for s in raw["sources"]}
+    assert [it["title"] for it in by_name["Omnigent"]["items"]] == ["omnigent-ai/omnigent v0.23.0-beta.1"]
+    assert by_name["Static Nav Docs"]["status"] == "undated_needs_search"
+    assert by_name["GitHub Trending"]["status"] == "ok"
+
+    seen = {"version": "2.0", "repos": {"tobi/qmd": {"first_seen": "2026-11-15", "last_listed": "2026-11-20"}}}
+    digest = format_prefetch_digest(raw, whitelist, "2026-11-29", seen_repos=seen)
+    assert "v0.23.0-beta.1" in digest
+    assert "v0.23.1.dev20261129" not in digest
+    assert "Static Nav Docs" in digest and "undated_needs_search" in digest
+    assert "[近30日工程栏未收录] [omnigent-ai / omnigent]" in digest
+    assert "[近30日工程栏未收录] [tobi / qmd]" not in digest
+
+
+def test_hn_show_filter_and_openrouter_peak_canonicalization_and_long_rss_in_window():
+    window = compute_daily_window("2026-11-29", "2026-11-29T08:30:00+08:00", prev_window_end="2026-11-28T15:00:00+08:00")
+    # Build RSS where first 25 items are old, item #26 is inside window (verifies filter-before-cap)
+    rss_items = [
+        f"<item><title>Old {i}</title><link>https://example.com/old-{i}</link><pubDate>Mon, 01 Jun 2026 00:00:00 GMT</pubDate></item>"
+        for i in range(25)
+    ]
+    rss_items.append(
+        "<item><title>In-window item 26</title><link>https://example.com/in-win</link><pubDate>Sat, 28 Nov 2026 22:00:00 GMT</pubDate></item>"
+    )
+    rss_xml = "<rss version='2.0'><channel>" + "".join(rss_items) + "</channel></rss>"
+
+    whitelist = {
+        "frontier_models": [{"name": "Long RSS", "adapter": "rss", "url": "https://example.com/rss.xml"}],
+        "aggregators_hard_data": [
+            {"name": "Show HN", "adapter": "hn_show_api", "url": "https://hacker-news.firebaseio.com/v0/showstories.json"},
+            {
+                "name": "OpenRouter",
+                "adapter": "openrouter_api",
+                "url": "https://openrouter.ai/api/v1/models",
+                "tracked_prefixes": ["openai/gpt-6", "minimax/minimax-m3"],
+                "exclude_suffixes": [":batch", ":free"],
+            },
+        ],
+    }
+
+    show_stories = {
+        1: {"title": "Show HN: Sourdough bread timer", "time": 1795900000, "url": "https://bread.example"},
+        2: {"title": "Show HN: Wood carving jig", "time": 1795900100, "url": "https://wood.example"},
+        3: {"title": "Show HN: Pippin encrypted AI agent bridge", "time": 1795903200, "url": "https://pippin.chat"},
+    }
+    or_payload = {
+        "data": [
+            {
+                "id": "openai/gpt-6.2-astra",
+                "pricing": {
+                    "prompt": "0.000008",
+                    "completion": "0.00004",
+                    "input_cache_read": "0.0000004",
+                    "input_cache_write": "0.00001",
+                    "overrides": [{"min_prompt_tokens": 272000, "prompt": "0.000016", "completion": "0.00006"}],
+                },
+            },
+            {"id": "openai/gpt-6.2-astra:batch", "pricing": {"prompt": "0.000004", "completion": "0.00002"}},
+            {"id": "openai/gpt-oss-20b", "pricing": {"prompt": "0.00000005", "completion": "0.0000002"}},
+            {
+                "id": "minimax/minimax-m3.1-flash",
+                "pricing": {
+                    "prompt": "0.000000075",
+                    "completion": "0.0000003",
+                    "input_cache_read": "0",
+                    "overrides": [
+                        {"utc_start": 1500, "utc_end": 100, "prompt": "0.000000075", "completion": "0.0000003"},
+                        {"utc_start": 100, "utc_end": 1500, "prompt": "0.00000015", "completion": "0.0000006"},
+                    ],
+                },
+            },
+        ]
+    }
+
+    def handler(url, _h, _t):
+        if "rss.xml" in url:
+            return FakeResponse(200, text=rss_xml)
+        if "showstories.json" in url:
+            return FakeResponse(200, headers={"Content-Type": "application/json"}, json_data=[1, 2, 3])
+        if "v0/item/" in url:
+            sid = int(url.rsplit("/", 1)[-1].split(".")[0])
+            return FakeResponse(200, headers={"Content-Type": "application/json"}, json_data=show_stories[sid])
+        if "openrouter.ai" in url:
+            return FakeResponse(200, headers={"Content-Type": "application/json"}, json_data=or_payload)
+        raise AssertionError(f"unexpected {url}")
+
+    raw, snapshot = run_prefetch(whitelist, window, "2026-11-29", session=FakeSession(handler))
+    by_name = {s["name"]: s for s in raw["sources"]}
+    assert by_name["Show HN"]["status"] == "ok"
+    assert len(by_name["Show HN"]["items"]) == 1
+    assert "Pippin" in by_name["Show HN"]["items"][0]["title"]
+
+    models = {m["model"]: m for m in snapshot["sources"]["openrouter"]["models"]}
+    assert set(models.keys()) == {"openai/gpt-6.2-astra", "minimax/minimax-m3.1-flash"}
+    # Long-context override ignored; cache read/write captured
+    assert models["openai/gpt-6.2-astra"]["input_price_per_mtok"] == 8.0
+    assert models["openai/gpt-6.2-astra"]["cache_read_price_per_mtok"] == 0.4
+    assert "pricing_basis" not in models["openai/gpt-6.2-astra"]
+    # Off-peak time override normalized to standard peak 0.15/0.60 and zero cache_read preserved
+    assert models["minimax/minimax-m3.1-flash"]["input_price_per_mtok"] == 0.15
+    assert models["minimax/minimax-m3.1-flash"]["output_price_per_mtok"] == 0.6
+    assert models["minimax/minimax-m3.1-flash"]["cache_read_price_per_mtok"] == 0.0
+    assert models["minimax/minimax-m3.1-flash"]["pricing_basis"] == "standard_peak"
+
+    digest = format_prefetch_digest(raw, whitelist, "2026-11-29")
+    assert "In-window item 26" in digest
+    assert "Old 0" not in digest

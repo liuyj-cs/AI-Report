@@ -128,10 +128,12 @@ def test_complex_render_html_md_outline_and_dingtalk_strict_validation(tmp_path)
     html_text = html_path.read_text(encoding="utf-8")
     md_text = md_path.read_text(encoding="utf-8")
 
-    # HTML and Markdown headings must match 100%
+    # HTML and Markdown headings must match 100%, with Agent section rendered ahead of Models
     html_headings = _extract_html_headings(html_text)
     md_headings = _extract_md_headings(md_text)
     assert html_headings == md_headings
+    assert md_text.index("## 一、Agent 产品演进") < md_text.index("## 二、模型与算力定价")
+    assert html_text.index("一、Agent 产品演进") < html_text.index("二、模型与算力定价")
 
     # Continuous GFM table (1 header + 1 separator + 2 data rows = 4 lines, never split)
     table_lines = [line for line in md_text.splitlines() if line.startswith("|")]
@@ -304,6 +306,11 @@ def test_weekly_render_html_md_outline_and_dingtalk_strict_validation(tmp_path):
     html_headings = _extract_html_headings(html_text)
     md_headings = _extract_md_headings(md_text)
     assert html_headings == md_headings
+    assert md_text.index("纳入日报：2026-11-28") < md_text.index("## 一、本周核心趋势主线")
+    assert md_text.count("纳入日报：") == 1
+    assert html_text.count("纳入日报：") == 1
+    assert md_text.index("## 二、Agent 赛道与底座周度演进") < md_text.index("## 三、本周产品深拆与工程借鉴") < md_text.index("## 四、模型格局与路由坐标更新")
+    assert 'href="#sec-deep_reads"' in html_text and 'id="sec-deep_reads"' in html_text
 
     blocks_payload = {
         "success": True,
@@ -318,3 +325,8 @@ def test_weekly_render_html_md_outline_and_dingtalk_strict_validation(tmp_path):
 
     with pytest.raises(ValueError, match="differs"):
         validate_readback_text(md_path, {"success": True, "markdown": md_text.replace("延迟 < 10 ms", "延迟 > 10 ms")})
+
+    # Dropping upfront source_days line or moving it back to the footer MUST fail DingTalk readback check
+    missing_cov = "\n".join(ln for ln in md_text.splitlines() if not ln.startswith("纳入日报："))
+    with pytest.raises(ValueError, match="differs"):
+        validate_readback_text(md_path, {"success": True, "markdown": missing_cov})

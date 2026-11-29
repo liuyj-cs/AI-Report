@@ -1,20 +1,154 @@
-# AIReport v2.0 信源白名单（精炼高信噪比，机器可预抓优先）
+# AIReport v2.0 信源白名单（Agent 优先 + 中美模型主干 + 初创黑马发现雷达）
 # adapter 类型：
-#   - rss             RSS 2.0 / Atom XML feed
-#   - html            网页 Changelog / Blog / Release Notes 列表页（自动检测 JS 空壳/WAF）
-#   - github_releases GitHub Releases API (repo: owner/name)
-#   - hf_org          HuggingFace 组织最新模型 API (org: name)
-#   - github_org      GitHub 组织最近更新仓库 API (org: name)
-#   - aihot_api       AI HOT v1 分页 API
-#   - hn_api          Hacker News Top 50 Firebase API
-#   - openrouter_api  OpenRouter 模型定价 API（自动写 hard_data_snapshot.json）
-#   - search_only     官方页强反爬或无公开 feed，直接交由搜索补位
+#   - rss                RSS 2.0 / Atom XML feed
+#   - markdown_changelog 官方 Mintlify / Markdown 更新日志（按粗体日期分段提取）
+#   - html               网页 Changelog / Blog / Release Notes 列表页（自动拦截空壳与纯静态无日期导航）
+#   - github_releases    GitHub Releases API (repo: owner/name，默认过滤每日 canary/nightly 自动构建)
+#   - hf_org             HuggingFace 组织最新模型 API (org: name)
+#   - github_org         GitHub 组织最近更新仓库 API (org: name)
+#   - aihot_api          AI HOT v1 分页 API
+#   - hn_api             Hacker News Top 50 Firebase API
+#   - hn_show_api        Hacker News Show HN 首发项目 API（AI / Agent / 工作区关键词初筛）
+#   - openrouter_api     OpenRouter 核心路由模型池定价 API（归一错峰折扣并提取缓存单价）
+#   - search_only        无稳定公开 Feed 或早期初创公司，由宿主 AI 执行独立检索补位
+
+team_cloud_agents:
+  - name: Kortix CompanyOS GitHub
+    adapter: github_releases
+    repo: kortix-ai/CompanyOS
+    focus_note: "关注共享云盘、分 Skill 上下文账单、账号/工具故障转移与积分计费"
+    fallback_query: "site:github.com/kortix-ai/CompanyOS releases {yesterday} {date}"
+  - name: Kortix CompanyOS Changelog
+    adapter: html
+    url: https://kortix.com/changelog/releases
+    fallback_query: "site:kortix.com changelog release {yesterday} {date}"
+  - name: Dust Changelog
+    adapter: markdown_changelog
+    url: https://docs.dust.tt/docs/changelog.md
+    focus_note: "关注外部 MCP 协同、blockedActions 审批阻塞态、企业知识库权限与团队工作流"
+    fallback_query: "site:docs.dust.tt/docs/changelog OR site:dust.tt/blog {yesterday} {date}"
+  - name: Dust Blog
+    adapter: html
+    url: https://dust.tt/blog
+    fallback_query: "site:dust.tt/blog multiplayer agent enterprise {yesterday} {date}"
+  - name: Omnigent
+    adapter: github_releases
+    repo: omnigent-ai/omnigent
+    focus_note: "开源 Meta-Harness 控制面：关注多底层 Agent 编排、Omnibox 远端云沙箱与预算上限、跨端实时多人同会话协同与 MCP Gateway"
+    fallback_query: "(\"Omnigent\" OR site:omnigent.ai OR site:github.com/omnigent-ai/omnigent) release update {yesterday} {date}"
+  - name: Superconductor
+    adapter: search_only
+    focus_note: "多人云端研发工作区黑马：关注并行云沙箱执行、减少重复交代上下文（Context Tax）、实时预览评审与团队计费"
+    fallback_query: "(\"Superconductor\" site:superconductor.com OR \"Superconductor\" multiplayer AI agent workspace) {yesterday} {date}"
+  - name: Warp Blog (Oz Cloud Control Plane)
+    adapter: html
+    url: https://www.warp.dev/blog
+    focus_note: "关注 Warp Oz 云端大规模并行 Agent 控制面与团队协同机制"
+    fallback_query: "site:warp.dev/blog Oz OR cloud agent OR multiplayer {yesterday} {date}"
+  - name: Multica GitHub
+    adapter: github_releases
+    repo: multica-ai/multica
+    focus_note: "关注 Squads 角色交接、依赖自动触发与共享项目访客权限"
+    fallback_query: "site:github.com/multica-ai/multica OR site:multica.ai/changelog {yesterday} {date}"
+  - name: Cognition Devin Release Notes
+    adapter: markdown_changelog
+    url: https://docs.devin.ai/release-notes/2026.md
+    focus_note: "关注常驻 Devin Bots、云工作区会话协同与企业规模化 ROI"
+    fallback_query: "site:docs.devin.ai/release-notes OR site:cognition.ai/blog {yesterday} {date}"
+  - name: Perplexity Teammates & Enterprise
+    adapter: search_only
+    focus_note: "关注 Teammates 后台无人值守定时/事件自动化、跨模型透明路由与团队协作空间"
+    fallback_query: "(\"Perplexity Teammates\" OR \"Perplexity Enterprise\" OR site:perplexity.ai/hub) agent automation {yesterday} {date}"
+  - name: Perplexity Platform Changelog
+    adapter: markdown_changelog
+    url: https://docs.perplexity.ai/docs/resources/changelog.md
+    fallback_query: "site:docs.perplexity.ai changelog Agent API OR MCP {yesterday} {date}"
+  - name: Gumloop Changelog
+    adapter: html
+    url: https://www.gumloop.com/changelog
+    focus_note: "非研发跨部门业务团队多 Agent 工作台：关注 MCP 节点编排与模型/算力/工具/编排四层企业积分拆账"
+    fallback_query: "site:gumloop.com/changelog enterprise agent credits {yesterday} {date}"
+  - name: Lindy
+    adapter: search_only
+    focus_note: "非研发团队协作自动化：关注录屏直接教任务（Teach a Task）、团队共享账号、Webhook 事件触发与 MCP 接入"
+    fallback_query: "(site:lindy.ai/changelog OR \"Lindy 3.0\" OR \"Lindy AI\" team agent) update {yesterday} {date}"
+  - name: Amp News
+    adapter: rss
+    url: https://ampcode.com/news.rss
+    fallback_query: "site:ampcode.com news OR Boxes OR Orbs {yesterday} {date}"
+  - name: Zed Blog
+    adapter: html
+    url: https://zed.dev/blog
+    fallback_query: "site:zed.dev/blog Delta OR multiplayer agent {yesterday} {date}"
+  - name: Linear Changelog
+    adapter: rss
+    url: https://linear.app/rss/changelog.xml
+    fallback_query: "site:linear.app/changelog agent OR coding sessions OR Loops {yesterday} {date}"
+  - name: OpenHands
+    adapter: github_releases
+    repo: OpenHands/OpenHands
+    fallback_query: "OpenHands cloud team conversation release {yesterday} {date}"
+  - name: Factory & Ramp Inspect
+    adapter: search_only
+    focus_note: "关注 Factory Droids 企业研发流委托与 Ramp Inspect 内部云端异步 Agent 实践"
+    fallback_query: "(site:factory.ai OR \"Factory Droids\" OR \"Ramp Inspect\") AI agent update {yesterday} {date}"
+  - name: Notion Agents & Glean
+    adapter: search_only
+    focus_note: "关注企业知识库与文档原生团队协作 Agent、权限边界与席位加购定价"
+    fallback_query: "(\"Notion Agents\" OR \"Notion AI\" release OR site:glean.com/blog agent) {yesterday} {date}"
+  - name: 飞书智能伙伴 / 多维表格 AI
+    adapter: search_only
+    focus_note: "关注国内企业文档、多维表格与群聊内嵌协作 Agent 落地机制"
+    fallback_query: "(\"飞书智能伙伴\" OR \"飞书多维表格\" AI OR \"飞书\" 企业 Agent) 发布 更新 {yesterday} {date}"
+  - name: 钉钉 AI / 悟空
+    adapter: search_only
+    focus_note: "关注钉钉企业协同 Agent、审批/知识库打通与商业化模式"
+    fallback_query: "(\"钉钉 AI\" OR \"钉钉悟空\" OR \"钉钉助理\") 企业 Agent 发布 更新 {yesterday} {date}"
+  - name: 腾讯企业微信 / WorkBuddy / 扣子 Coze
+    adapter: search_only
+    focus_note: "关注腾讯 WorkBuddy、企业微信与字节扣子空间（Coze Space）团队协作更新"
+    fallback_query: "(\"WorkBuddy\" OR \"扣子空间\" OR \"Coze\" 协作 OR \"百度搭子\") Agent 更新 {yesterday} {date}"
+
+super_personal_agents:
+  - name: Cindy
+    adapter: github_releases
+    repo: makecindy/cindy
+    focus_note: "重点关注订阅+API Key 混合账号池自动接替、跨设备共享插件供应商、桌面与手机一致的协办任务收件箱"
+    fallback_query: "makecindy cindy release update {yesterday} {date}"
+  - name: Hermes Agent
+    adapter: github_releases
+    repo: NousResearch/hermes-agent
+    fallback_query: "NousResearch hermes-agent release {yesterday} {date}"
+  - name: OpenClaw
+    adapter: github_releases
+    repo: openclaw/openclaw
+    fallback_query: "openclaw release update {yesterday} {date}"
+  - name: DeepSeek Harness
+    adapter: github_releases
+    repo: deepseek-ai/deepseek-harness
+    fallback_query: "deepseek-harness release {yesterday} {date}"
+  - name: DeerFlow
+    adapter: github_releases
+    repo: bytedance/deer-flow
+    fallback_query: "bytedance deer-flow release {yesterday} {date}"
+  - name: ChatGPT Release Notes
+    adapter: html
+    url: https://help.openai.com/en/articles/6825453-chatgpt-release-notes
+    fallback_query: "site:help.openai.com ChatGPT release notes OR Tasks OR Enterprise {yesterday} {date}"
+  - name: Claude Release Notes (Cowork / Ship / Enterprise)
+    adapter: html
+    url: https://support.claude.com/en/articles/12138966-release-notes
+    fallback_query: "(site:support.claude.com release notes OR \"Claude Cowork\" OR \"Claude Ship\") {yesterday} {date}"
+  - name: Manus & Perplexity Computer
+    adapter: search_only
+    focus_note: "关注云端多沙箱扇出、长任务预算上限、检查点恢复与交付物验收"
+    fallback_query: "(\"Manus\" AI agent OR \"Perplexity Computer\") release update {yesterday} {date}"
 
 frontier_models:
   - name: OpenAI
     adapter: rss
     url: https://openai.com/news/rss.xml
-    fallback_query: "OpenAI announcement release site:openai.com {date}"
+    fallback_query: "OpenAI announcement model release site:openai.com {date}"
   - name: Anthropic
     adapter: html
     url: https://www.anthropic.com/news
@@ -27,7 +161,7 @@ frontier_models:
     adapter: html
     url: https://x.ai/news
     fallback_query: "xAI Grok release site:x.ai {date}"
-  - name: DeepSeek
+  - name: DeepSeek API Updates
     adapter: html
     url: https://api-docs.deepseek.com/updates
     fallback_query: "DeepSeek model release API {date}"
@@ -43,9 +177,9 @@ frontier_models:
     adapter: github_org
     org: QwenLM
     fallback_query: "Qwen GitHub release {date}"
-  - name: 智谱 GLM
-    adapter: html
-    url: https://docs.bigmodel.cn/cn/update/new-releases
+  - name: 智谱 GLM 发布记录
+    adapter: markdown_changelog
+    url: https://docs.bigmodel.cn/cn/update/new-releases.md
     fallback_query: "智谱 GLM 新模型 发布 {date}"
   - name: 智谱 GLM HuggingFace
     adapter: hf_org
@@ -76,87 +210,6 @@ frontier_models:
     org: MiniMaxAI
     fallback_query: "MiniMax 新模型 发布 {date}"
 
-team_cloud_agents:
-  - name: Kortix CompanyOS Changelog
-    adapter: html
-    url: https://kortix.com/changelog/releases
-    fallback_query: "site:kortix.com changelog release {yesterday} {date}"
-  - name: Kortix CompanyOS GitHub
-    adapter: github_releases
-    repo: kortix-ai/CompanyOS
-    fallback_query: "site:github.com/kortix-ai/CompanyOS releases {date}"
-  - name: Dust Blog
-    adapter: html
-    url: https://dust.tt/blog
-    fallback_query: "site:dust.tt changelog OR blog OR docs {yesterday} {date}"
-  - name: Cognition Devin
-    adapter: html
-    url: https://docs.devin.ai/release-notes/overview
-    fallback_query: "site:docs.devin.ai/release-notes OR site:cognition.ai/blog {yesterday} {date}"
-  - name: Amp News
-    adapter: html
-    url: https://ampcode.com/news
-    fallback_query: "site:ampcode.com news OR changelog {yesterday} {date}"
-  - name: Zed Blog
-    adapter: html
-    url: https://zed.dev/blog
-    fallback_query: "site:zed.dev/blog Delta OR agent {yesterday} {date}"
-  - name: Multica Changelog
-    adapter: html
-    url: https://multica.ai/changelog
-    fallback_query: "site:multica.ai changelog {yesterday} {date}"
-  - name: Multica GitHub
-    adapter: github_releases
-    repo: multica-ai/multica
-    fallback_query: "site:github.com/multica-ai/multica releases {date}"
-  - name: OpenHands
-    adapter: github_releases
-    repo: OpenHands/OpenHands
-    fallback_query: "OpenHands release OR blog {yesterday} {date}"
-  - name: Linear Changelog
-    adapter: html
-    url: https://linear.app/changelog
-    fallback_query: "site:linear.app/changelog agent {yesterday} {date}"
-  - name: Superconductor / Factory / Ramp Inspect
-    adapter: search_only
-    fallback_query: "(\"Superconductor\" OR \"Factory\" Droids OR \"Ramp Inspect\") AI agent update {yesterday} {date}"
-  - name: 百度企业搭子 / 腾讯 WorkBuddy / 飞书 / 钉钉悟空
-    adapter: search_only
-    fallback_query: "(\"百度搭子\" OR \"WorkBuddy\" OR \"飞书\" OR \"钉钉悟空\") 企业 Agent 更新 {yesterday} {date}"
-
-super_personal_agents:
-  - name: OpenClaw
-    adapter: github_releases
-    repo: openclaw/openclaw
-    fallback_query: "openclaw release update {yesterday} {date}"
-  - name: Hermes Agent
-    adapter: github_releases
-    repo: NousResearch/hermes-agent
-    fallback_query: "NousResearch hermes-agent release {yesterday} {date}"
-  - name: DeerFlow
-    adapter: github_releases
-    repo: bytedance/deer-flow
-    fallback_query: "bytedance deer-flow release {yesterday} {date}"
-  - name: DeepSeek Harness
-    adapter: github_releases
-    repo: deepseek-ai/deepseek-harness
-    fallback_query: "deepseek-harness OR dsh-superagent-prototype {yesterday} {date}"
-  - name: Cindy
-    adapter: github_releases
-    repo: makecindy/cindy
-    fallback_query: "makecindy cindy desktop agent release {yesterday} {date}"
-  - name: ChatGPT Release Notes
-    adapter: html
-    url: https://help.openai.com/en/articles/6825453-chatgpt-release-notes
-    fallback_query: "site:help.openai.com ChatGPT release notes {yesterday} {date}"
-  - name: Claude Release Notes
-    adapter: html
-    url: https://support.claude.com/en/articles/12138966-release-notes
-    fallback_query: "site:support.claude.com Claude release notes {yesterday} {date}"
-  - name: Manus / Perplexity Computer / 有道 LobsterAI / AutoClaw
-    adapter: search_only
-    fallback_query: "(\"Manus\" OR \"Perplexity Computer\" OR \"LobsterAI\" OR \"AutoClaw\" OR \"QwenPaw\") agent update {yesterday} {date}"
-
 coding_agents:
   - name: Claude Code
     adapter: github_releases
@@ -169,19 +222,11 @@ coding_agents:
   - name: Cursor Changelog
     adapter: html
     url: https://www.cursor.com/changelog
-    fallback_query: "Cursor changelog OR blog site:cursor.com {yesterday} {date}"
-  - name: Gemini CLI
-    adapter: github_releases
-    repo: google-gemini/gemini-cli
-    fallback_query: "Google Gemini CLI release {yesterday} {date}"
+    fallback_query: "Cursor changelog OR background agent site:cursor.com {yesterday} {date}"
   - name: OpenCode
     adapter: github_releases
     repo: anomalyco/opencode
     fallback_query: "opencode release update {yesterday} {date}"
-  - name: Cline
-    adapter: github_releases
-    repo: cline/cline
-    fallback_query: "Cline coding agent release {yesterday} {date}"
   - name: GitHub Copilot Changelog
     adapter: html
     url: https://github.blog/changelog/label/copilot/
@@ -192,6 +237,11 @@ infra_memory_ecosystem:
     adapter: github_releases
     repo: e2b-dev/e2b
     fallback_query: "E2B sandbox agent release {yesterday} {date}"
+  - name: Daytona
+    adapter: rss
+    url: https://www.daytona.io/rss.xml
+    focus_note: "云 Agent 沙箱底座独角兽（与 E2B 对照）：关注多系统瞬态沙箱、快照分叉、出站防火墙与计费模式"
+    fallback_query: "site:daytona.io sandbox agent update {yesterday} {date}"
   - name: OpenViking
     adapter: github_releases
     repo: volcengine/OpenViking
@@ -203,15 +253,11 @@ infra_memory_ecosystem:
   - name: Letta
     adapter: github_releases
     repo: letta-ai/letta
-    fallback_query: "letta MemFS release {yesterday} {date}"
+    fallback_query: "letta memory agent release {yesterday} {date}"
   - name: QMD
     adapter: github_releases
     repo: tobi/qmd
     fallback_query: "tobi qmd release {yesterday} {date}"
-  - name: Beads
-    adapter: github_releases
-    repo: steveyegge/beads
-    fallback_query: "steveyegge beads release {yesterday} {date}"
   - name: MCP Spec
     adapter: github_releases
     repo: modelcontextprotocol/modelcontextprotocol
@@ -219,11 +265,7 @@ infra_memory_ecosystem:
   - name: Anthropic Engineering
     adapter: html
     url: https://www.anthropic.com/engineering
-    fallback_query: "site:anthropic.com/engineering {yesterday} {date}"
-  - name: LangChain Blog
-    adapter: html
-    url: https://www.langchain.com/blog
-    fallback_query: "site:langchain.com/blog OR site:blog.langchain.dev {yesterday} {date}"
+    fallback_query: "site:anthropic.com/engineering OR site:anthropic.com/research {yesterday} {date}"
   - name: Simon Willison
     adapter: rss
     url: https://simonwillison.net/atom/everything/
@@ -238,29 +280,66 @@ aggregators_hard_data:
     adapter: hn_api
     url: https://hacker-news.firebaseio.com/v0/topstories.json
     fallback_query: "AI agent site:news.ycombinator.com {date}"
+  - name: Hacker News Show HN (AI/Agent)
+    adapter: hn_show_api
+    url: https://hacker-news.firebaseio.com/v0/showstories.json
+    fallback_query: "\"Show HN\" AI agent workspace sandbox site:news.ycombinator.com {date}"
   - name: OpenRouter Pricing
     adapter: openrouter_api
     url: https://openrouter.ai/api/v1/models
+    tracked_prefixes:
+      - "openai/gpt-6"
+      - "openai/gpt-7"
+      - "anthropic/claude-fable-5"
+      - "anthropic/claude-opus-5"
+      - "anthropic/claude-sonnet-5"
+      - "anthropic/claude-haiku-5"
+      - "anthropic/claude-6"
+      - "google/gemini-4"
+      - "google/gemini-5"
+      - "google/gemini-omni"
+      - "x-ai/grok-4"
+      - "x-ai/grok-5"
+      - "deepseek/deepseek-v4"
+      - "deepseek/deepseek-v5"
+      - "deepseek/deepseek-r"
+      - "qwen/qwen4"
+      - "qwen/qwen5"
+      - "qwen/qwen3.8"
+      - "z-ai/glm-5"
+      - "z-ai/glm-6"
+      - "moonshotai/kimi-k3"
+      - "moonshotai/kimi-k4"
+      - "minimax/minimax-m3"
+      - "minimax/minimax-m4"
+      - "bytedance-seed/seed-2"
+      - "bytedance-seed/seed-3"
+      - "tencent/hy4"
+      - "tencent/hy5"
+    exclude_suffixes:
+      - ":batch"
+      - ":free"
     fallback_query: "OpenRouter LLM API pricing change {date}"
   - name: GitHub Trending
     adapter: html
     url: https://github.com/trending?since=daily
+    allow_undated_html: true
     fallback_query: "github trending AI agent {date}"
 
 open_search_queries:
-  models_pricing:
-    - "frontier LLM model release benchmark Artificial Analysis {yesterday} {date}"
-    - "中国 开源大模型 发布 DeepSeek Qwen Kimi GLM 混元 {yesterday} {date}"
-    - "LLM API pricing cut OR model retirement {yesterday} {date}"
   team_cloud_agents:
     - "multiplayer AI agent shared session workspace team collaboration {yesterday} {date}"
-    - "cloud coding agent async sandbox scheduled task permissions {yesterday} {date}"
-    - "企业 团队协作 Agent 工作台 共享技能 云沙箱 发布 {yesterday} {date}"
+    - "cloud agent async sandbox scheduled task human approval handoff {yesterday} {date}"
+    - "企业 团队协作 Agent 工作台 共享空间 云沙箱 发布 {yesterday} {date}"
+  dark_horse_launches:
+    - "(\"launching\" OR \"public beta\" OR \"seed\" OR \"Series A\") (\"cloud agent\" OR \"multiplayer\" OR \"AI teammate\" OR \"agent workspace\") {yesterday} {date}"
+    - "(\"meta-harness\" OR \"agent control plane\" OR \"agent sandbox\") startup release {yesterday} {date}"
   super_personal_agents:
-    - "personal AI assistant persistent memory desktop computer use release {yesterday} {date}"
-    - "super agent autonomous browser file workspace release {yesterday} {date}"
-    - "个人 AI 助手 端侧 Agent 桌面代理 发布 更新 {yesterday} {date}"
+    - "personal AI assistant persistent memory cross-device handoff release {yesterday} {date}"
+    - "super agent parallel cloud sandbox autonomous workspace release {yesterday} {date}"
+  models_pricing:
+    - "US China frontier LLM release benchmark OpenAI Anthropic Google DeepSeek Qwen Kimi GLM MiniMax {yesterday} {date}"
+    - "frontier LLM official API pricing cut OR prompt caching update {yesterday} {date}"
   infra_policy_security:
-    - "AI agent sandbox memory MCP harness engineering blog {yesterday} {date}"
-    - "AI export control BIS OR AI regulation data retention policy {yesterday} {date}"
-    - "AI agent framework CVE security vulnerability RCE auth bypass {yesterday} {date}"
+    - "AI agent sandbox memory MCP A2A engineering blog {yesterday} {date}"
+    - "AI agent skill MCP CVE security vulnerability OR export control policy {yesterday} {date}"

@@ -156,6 +156,29 @@
   </section>
   {% endif %}
 
+  {% if "agents" in view.section_map %}
+  {% set sec = view.section_map["agents"] %}
+  <section id="sec-agents">
+    <h2>{{ sec.num }}、{{ sec.title }}</h2>
+    {% for track in view.active_tracks %}
+    <h3>{{ track.label }}</h3>
+    {% for item in track["items"] %}
+    <article class="card">
+      <div class="card-top">
+        <span class="tag tag-accent">{{ item.product }}</span>
+        <span class="tag">{{ stage_labels[item.release_stage] }}</span>
+        {% if item.importance == "watch" %}<span class="tag tag-warn">观察</span>{% endif %}
+      </div>
+      <h4>{{ item.title }}</h4>
+      <p>{{ item.summary }}</p>
+      <p class="takeaway">启示：{{ item.takeaway }}</p>
+      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
+    </article>
+    {% endfor %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
   {% if "models" in view.section_map %}
   {% set sec = view.section_map["models"] %}
   <section id="sec-models">
@@ -212,29 +235,6 @@
       {% endfor %}
     </div>
     {% endif %}
-  </section>
-  {% endif %}
-
-  {% if "agents" in view.section_map %}
-  {% set sec = view.section_map["agents"] %}
-  <section id="sec-agents">
-    <h2>{{ sec.num }}、{{ sec.title }}</h2>
-    {% for track in view.active_tracks %}
-    <h3>{{ track.label }}</h3>
-    {% for item in track["items"] %}
-    <article class="card">
-      <div class="card-top">
-        <span class="tag tag-accent">{{ item.product }}</span>
-        <span class="tag">{{ stage_labels[item.release_stage] }}</span>
-        {% if item.importance == "watch" %}<span class="tag tag-warn">观察</span>{% endif %}
-      </div>
-      <h4>{{ item.title }}</h4>
-      <p>{{ item.summary }}</p>
-      <p class="takeaway">启示：{{ item.takeaway }}</p>
-      <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
-    </article>
-    {% endfor %}
-    {% endfor %}
   </section>
   {% endif %}
 

@@ -208,3 +208,39 @@ def test_validate_daily_catches_tampered_delta_pct_hostless_url_and_misdated_sna
         "sources": {"openrouter": {"models": []}},
     }))
     assert load_snapshot(tmp_path, "2000-01-01") is None
+
+
+def test_hard_data_basis_changed_cutover_and_cache_price_fields():
+    prev = {
+        "sources": {
+            "openrouter": {
+                "unit": "USD/Mtok",
+                "models": [
+                    {"model": "minimax/minimax-m3.1-flash", "input_price_per_mtok": 0.075, "output_price_per_mtok": 0.3},
+                    {"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 8.0, "cache_read_price_per_mtok": 0.4},
+                ],
+            }
+        }
+    }
+    curr_cutover = {
+        "sources": {
+            "openrouter": {
+                "unit": "USD/Mtok",
+                "models": [
+                    {
+                        "model": "minimax/minimax-m3.1-flash",
+                        "input_price_per_mtok": 0.15,
+                        "output_price_per_mtok": 0.6,
+                        "pricing_basis": "standard_peak",
+                    },
+                    {"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 8.0, "cache_read_price_per_mtok": 0.2},
+                ],
+            }
+        }
+    }
+    deltas = compute_hard_data_delta(prev, curr_cutover, prev_date="2026-11-29", curr_date="2026-11-30")
+    by_key = {(d["model"], d["metric"]): d for d in deltas}
+    assert by_key[("minimax/minimax-m3.1-flash", "input_price_per_mtok")]["status"] == "basis_changed"
+    assert by_key[("minimax/minimax-m3.1-flash", "input_price_per_mtok")]["delta"] is None
+    assert by_key[("openai/gpt-6.2-astra", "cache_read_price_per_mtok")]["status"] == "changed"
+    assert by_key[("openai/gpt-6.2-astra", "cache_read_price_per_mtok")]["change_pct"] == -50.0

@@ -14,6 +14,29 @@
 本窗口未确认符合收录标准的重大模型或 Agent 变更。
 {% endif %}
 
+{% if "agents" in view.section_map %}
+{% set sec = view.section_map["agents"] %}
+## {{ sec.num }}、{{ sec.title }}
+
+{% for track in view.active_tracks %}
+### {{ track.label }}
+
+{% for item in track["items"] %}
+【{{ item.product }}】【{{ stage_labels[item.release_stage] }}】{% if item.importance == "watch" %}【观察】{% endif %}
+
+#### {{ item.title }}
+
+{{ item.summary }}
+
+**启示：** {{ item.takeaway }}
+
+来源：[{{ item.source_name }}]({{ item.source_url }})
+
+---
+
+{% endfor %}
+{% endfor %}
+{% endif %}
 {% if "models" in view.section_map %}
 {% set sec = view.section_map["models"] %}
 ## {{ sec.num }}、{{ sec.title }}
@@ -52,29 +75,6 @@
 
 {% endfor %}
 {% endif %}
-{% endif %}
-{% if "agents" in view.section_map %}
-{% set sec = view.section_map["agents"] %}
-## {{ sec.num }}、{{ sec.title }}
-
-{% for track in view.active_tracks %}
-### {{ track.label }}
-
-{% for item in track["items"] %}
-【{{ item.product }}】【{{ stage_labels[item.release_stage] }}】{% if item.importance == "watch" %}【观察】{% endif %}
-
-#### {{ item.title }}
-
-{{ item.summary }}
-
-**启示：** {{ item.takeaway }}
-
-来源：[{{ item.source_name }}]({{ item.source_url }})
-
----
-
-{% endfor %}
-{% endfor %}
 {% endif %}
 {% if "infra" in view.section_map %}
 {% set sec = view.section_map["infra"] %}

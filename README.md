@@ -1,6 +1,6 @@
 # AI Report (v2.0)
 
-面向技术与产品负责人的 AI 行业晨报与周报 Skill。聚焦两条核心主轴：**前沿模型能力与算力性价比**、**Agent 产品与工程底座演进**（团队协作与云端 Agent、Super Agent、Personal Agent、编程与研发 Agent，以及沙箱/记忆/MCP 实践）。
+面向负责公司 AI 提效落地、Token 网关治理与对外产品规划的技术与产品负责人的 AI 行业晨报与周报 Skill。首要聚焦 **云端、团队协作与个人 Agent 产品及工程底座演进**（涵盖大厂生态、标杆独角兽与初创黑马；本地 Coding CLI 高门槛收敛），稳态跟踪 **中美前沿模型能力与全司 Token 路由性价比**。
 
 每次生成同步校验并输出结构化 `.json` 内容真源，以及原生渲染的 `.html`（移动端优先邮件正文）和 `.md`（电脑/Antigravity 阅读与钉钉同步直传源）。
 
@@ -23,7 +23,7 @@
 3. 常用脚本入口（从仓库根目录执行）：
 
    ```bash
-   # 日报初始化、批量预抓取、校验与双格式交付
+   # 日报初始化、批量预抓取（已归档日期强抓对比可加 --force）、校验与双格式交付
    .venv/bin/python skills/ai-daily-report/scripts/report_runner.py init-daily --date YYYY-MM-DD --now ISO8601
    .venv/bin/python skills/ai-daily-report/scripts/report_runner.py prefetch-daily --date YYYY-MM-DD
    .venv/bin/python skills/ai-daily-report/scripts/report_runner.py finalize-daily --date YYYY-MM-DD --dry-run

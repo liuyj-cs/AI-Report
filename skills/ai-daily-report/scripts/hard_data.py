@@ -11,13 +11,23 @@ from time_window import parse_aware_shanghai
 
 SNAPSHOT_FILENAME = "hard_data_snapshot.json"
 DEFAULT_LOOKBACK_DAYS = 7
-NUMERIC_FIELDS = ("elo", "rank", "index_score", "input_price_per_mtok", "output_price_per_mtok")
+NUMERIC_FIELDS = (
+    "elo",
+    "rank",
+    "index_score",
+    "input_price_per_mtok",
+    "output_price_per_mtok",
+    "cache_read_price_per_mtok",
+    "cache_write_price_per_mtok",
+)
 DEFAULT_UNITS = {
     "elo": "Elo",
     "rank": "rank",
     "index_score": "分",
     "input_price_per_mtok": "USD/Mtok",
     "output_price_per_mtok": "USD/Mtok",
+    "cache_read_price_per_mtok": "USD/Mtok",
+    "cache_write_price_per_mtok": "USD/Mtok",
 }
 
 
@@ -89,7 +99,7 @@ def compute_hard_data_delta(
     prev_date: str | None,
     curr_date: str,
 ) -> list[dict[str, Any]]:
-    """Compute deterministic deltas with explicit baseline dates and unit guards."""
+    """Compute deterministic deltas with explicit baseline, unit, and pricing-basis guards."""
     deltas: list[dict[str, Any]] = []
     prev_sources = (prev or {}).get("sources") or {}
     for source_name, curr_payload in (curr.get("sources") or {}).items():
@@ -97,6 +107,8 @@ def compute_hard_data_delta(
         prev_models = _model_index(prev_payload)
         for model, entry in _model_index(curr_payload).items():
             baseline = prev_models.get(model)
+            curr_basis = entry.get("pricing_basis")
+            prev_basis = baseline.get("pricing_basis") if baseline else None
             for field in NUMERIC_FIELDS:
                 if field not in entry:
                     continue
@@ -138,6 +150,25 @@ def compute_hard_data_delta(
                             "delta": None,
                             "change_pct": None,
                             "status": "unit_mismatch",
+                        }
+                    )
+                    continue
+                if curr_basis != prev_basis:
+                    deltas.append(
+                        {
+                            "source": source_name,
+                            "model": model,
+                            "metric": field,
+                            "unit": curr_unit,
+                            "prev_basis": prev_basis,
+                            "curr_basis": curr_basis,
+                            "prev_date": prev_date,
+                            "curr_date": curr_date,
+                            "old_value": old_value,
+                            "new_value": new_value,
+                            "delta": None,
+                            "change_pct": None,
+                            "status": "basis_changed",
                         }
                     )
                     continue

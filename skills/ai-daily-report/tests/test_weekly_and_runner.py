@@ -356,3 +356,230 @@ def test_finalize_run_log_uses_wall_clock_time_not_stale_generated_at(tmp_path):
     email_lines = [line for line in log_lines if "EMAIL skipped (no-email)" in line]
     assert len(email_lines) == 1
     assert not email_lines[0].startswith("2026-11-28T00:01:02+08:00")
+
+
+def test_prefetch_archived_protection_and_force_isolation(tmp_path, monkeypatch):
+    import report_runner
+
+    assert run_daily_init(tmp_path, "2026-11-28", "2026-11-28T07:06:14+08:00")[0] == 0
+    cache_dir = tmp_path / "cache/2026-11-28"
+    manifest = json.loads((cache_dir / "manifest.json").read_text())
+    (cache_dir / "prefetch_raw.json").write_text('{"original": true}')
+    (cache_dir / "hard_data_delta.json").write_text('{"date": "2026-11-28", "deltas": [{"status": "changed"}]}')
+
+    report = _sample_daily_payload(manifest["window"])
+    (cache_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False))
+    assert run_daily_finalize(tmp_path, "2026-11-28", tmp_path / ".env", dry_run=False, no_email=True)[0] == 0
+
+    monkeypatch.setattr(
+        report_runner,
+        "run_prefetch",
+        lambda _w, win, _d: ({"version": "2.0", "date": "2026-11-28", "window": win, "sources": []}, None),
+    )
+
+    # Default re-prefetch on an archived day is blocked to protect original evidence
+    code_blocked, msg_blocked = report_runner.run_daily_prefetch(tmp_path, "2026-11-28", force=False)
+    assert code_blocked == 1 and "already archived" in msg_blocked
+    assert json.loads((cache_dir / "prefetch_raw.json").read_text()) == {"original": True}
+
+    # Forced re-prefetch writes into isolated subdirectory without overwriting original raw or delta
+    today_iso = report_runner.datetime.now(report_runner.SHANGHAI).date().isoformat()
+    assert run_daily_init(tmp_path, today_iso, f"{today_iso}T23:59:00+08:00")[0] == 0
+    today_cache = tmp_path / f"cache/{today_iso}"
+    today_manifest = json.loads((today_cache / "manifest.json").read_text())
+    today_rep = _sample_daily_payload(today_manifest["window"])
+    today_rep["date"] = today_iso
+    today_rep["agents"]["tracks"]["team_cloud"][0]["published_at"] = f"{today_iso}T08:00:00+08:00"
+    (today_cache / "report.json").write_text(json.dumps(today_rep, ensure_ascii=False))
+    (today_cache / "prefetch_raw.json").write_text('{"archived_today": true}')
+    prev_day = (report_runner.date.fromisoformat(today_iso) - report_runner.timedelta(days=1)).isoformat()
+    prev_cache = tmp_path / f"cache/{prev_day}"
+    prev_cache.mkdir(parents=True, exist_ok=True)
+    (prev_cache / "hard_data_snapshot.json").write_text(
+        json.dumps(
+            {
+                "version": "2.0",
+                "date": prev_day,
+                "sources": {
+                    "openrouter": {
+                        "observed_at": f"{prev_day}T08:00:00+08:00",
+                        "unit": "USD/Mtok",
+                        "models": [{"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 8.0}],
+                    }
+                },
+            }
+        )
+    )
+
+    # Race simulation: finalize-daily archives WHILE non-force run_prefetch is in flight -> blocked under lock!
+    def racing_prefetch(_w, win, d):
+        if d == today_iso and not (tmp_path / f"reports/daily/{today_iso}.json").exists():
+            assert run_daily_finalize(tmp_path, today_iso, tmp_path / ".env", dry_run=False, no_email=True)[0] == 0
+        return (
+            {"version": "2.0", "date": d, "window": win, "sources": []},
+            {
+                "version": "2.0",
+                "date": d,
+                "sources": {
+                    "openrouter": {
+                        "observed_at": f"{today_iso}T12:00:00+08:00",
+                        "unit": "USD/Mtok",
+                        "models": [{"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 6.0}],
+                    }
+                },
+            },
+        )
+
+    monkeypatch.setattr(report_runner, "run_prefetch", racing_prefetch)
+    race_code, race_msg = report_runner.run_daily_prefetch(tmp_path, today_iso, force=False)
+    assert race_code == 1 and "archived while prefetch was running" in race_msg
+    assert json.loads((today_cache / "prefetch_raw.json").read_text()) == {"archived_today": True}
+
+    code_forced, out_path = report_runner.run_daily_prefetch(tmp_path, today_iso, force=True)
+    assert code_forced == 0 and "reprefetch-" in out_path
+    assert json.loads((today_cache / "prefetch_raw.json").read_text()) == {"archived_today": True}
+    assert not (today_cache / "hard_data_delta.json").exists()
+    digest_text = open(out_path, encoding="utf-8").read()
+    assert "8.0 → 6.0 USD/Mtok (-25.00%)" in digest_text
+
+
+def test_partial_delivery_resumes_archived_html_across_template_change(tmp_path, monkeypatch):
+    import report_runner
+    from send_state import delivery_attempt
+
+    (tmp_path / ".env").write_text("GMAIL_USER=u@example.com\nGMAIL_APP_PASSWORD=p\nREPORT_RECIPIENTS=a@example.com,b@example.com\n")
+    assert run_daily_init(tmp_path, "2026-11-28", "2026-11-28T07:06:14+08:00")[0] == 0
+    cache_dir = tmp_path / "cache/2026-11-28"
+    manifest = json.loads((cache_dir / "manifest.json").read_text())
+    report = _sample_daily_payload(manifest["window"])
+    (cache_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False))
+
+    # Simulate an already-archived bundle generated under an earlier HTML template
+    dst = tmp_path / "reports/daily"
+    dst.mkdir(parents=True)
+    old_html_bytes = b"<html>legacy template html before upgrade</html>"
+    (dst / "2026-11-28.json").write_text(json.dumps(report, ensure_ascii=False))
+    (dst / "2026-11-28.html").write_bytes(old_html_bytes)
+    (dst / "2026-11-28.md").write_text("# AI 晨报\n")
+
+    state_dir = tmp_path / "cache/delivery_state/daily/2026-11-28"
+    with delivery_attempt(
+        state_dir, "daily", "AI 晨报 · 2026-11-28", old_html_bytes, "u@example.com", ["a@example.com", "b@example.com"]
+    ) as attempt:
+        attempt.record_result({"a@example.com": "accepted", "b@example.com": "refused"}, retries=0, error="450", smtp_codes={})
+
+    sent_paths = []
+
+    def fake_send(_root, html_path, subject, _env, sdir, skey):
+        sent_paths.append(html_path.read_bytes())
+        with delivery_attempt(
+            sdir, skey, subject, html_path.read_bytes(), "u@example.com", ["a@example.com", "b@example.com"]
+        ) as att:
+            att.record_result({"b@example.com": "accepted"}, retries=0, error=None, smtp_codes={"b@example.com": 250})
+        return 0, json.dumps({"outcome": "sent", "code": 0})
+
+    monkeypatch.setattr(report_runner, "_send_mail", fake_send)
+    code, out = run_daily_finalize(tmp_path, "2026-11-28", tmp_path / ".env", dry_run=False, no_email=False)
+    assert code == 0
+    assert sent_paths == [old_html_bytes]
+    assert json.loads(out)["mode"] == "delivered"
+
+
+def test_finalize_holds_lock_across_delta_validation_and_archive(tmp_path, monkeypatch):
+    from threading import Event, Thread
+    import report_runner
+    from hard_data import compute_hard_data_delta
+    from validate import validate_daily as real_validate_daily
+
+    today_iso = report_runner.datetime.now(report_runner.SHANGHAI).date().isoformat()
+    prev_day = (report_runner.date.fromisoformat(today_iso) - report_runner.timedelta(days=1)).isoformat()
+    (tmp_path / f"cache/{prev_day}").mkdir(parents=True)
+    prev_snap = {
+        "version": "2.0",
+        "date": prev_day,
+        "sources": {
+            "openrouter": {
+                "observed_at": f"{prev_day}T08:00:00+08:00",
+                "unit": "USD/Mtok",
+                "models": [{"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 8.0}],
+            }
+        },
+    }
+    (tmp_path / f"cache/{prev_day}/hard_data_snapshot.json").write_text(json.dumps(prev_snap))
+    assert run_daily_init(tmp_path, today_iso, f"{today_iso}T23:59:00+08:00")[0] == 0
+    today_cache = tmp_path / f"cache/{today_iso}"
+    manifest = json.loads((today_cache / "manifest.json").read_text())
+
+    old_snap = {
+        "version": "2.0",
+        "date": today_iso,
+        "sources": {
+            "openrouter": {
+                "observed_at": f"{today_iso}T08:00:00+08:00",
+                "unit": "USD/Mtok",
+                "models": [{"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 6.0}],
+            }
+        },
+    }
+    (today_cache / "hard_data_snapshot.json").write_text(json.dumps(old_snap))
+    old_deltas = compute_hard_data_delta(prev_snap, old_snap, prev_date=prev_day, curr_date=today_iso)
+    (today_cache / "hard_data_delta.json").write_text(json.dumps({"version": "2.0", "date": today_iso, "deltas": old_deltas}))
+
+    report = _sample_daily_payload(manifest["window"])
+    report["date"] = today_iso
+    report["agents"]["tracks"]["team_cloud"][0]["published_at"] = f"{today_iso}T08:00:00+08:00"
+    entry = {k: v for k, v in old_deltas[0].items() if k not in ("status", "model")}
+    entry.update(kind="delta", subject=old_deltas[0]["model"])
+    report["models"]["market_deltas"] = [entry]
+    (today_cache / "report.json").write_text(json.dumps(report, ensure_ascii=False))
+
+    in_validate = Event()
+    release_validate = Event()
+
+    def hooked_validate(*args, **kwargs):
+        errs = real_validate_daily(*args, **kwargs)
+        in_validate.set()
+        assert release_validate.wait(5)
+        return errs
+
+    new_snap = {
+        "version": "2.0",
+        "date": today_iso,
+        "sources": {
+            "openrouter": {
+                "observed_at": f"{today_iso}T12:00:00+08:00",
+                "unit": "USD/Mtok",
+                "models": [{"model": "openai/gpt-6.2-astra", "input_price_per_mtok": 4.0}],
+            }
+        },
+    }
+    monkeypatch.setattr(report_runner, "validate_daily", hooked_validate)
+    monkeypatch.setattr(
+        report_runner,
+        "run_prefetch",
+        lambda _w, win, d: ({"version": "2.0", "date": d, "window": win, "sources": []}, new_snap),
+    )
+
+    results = {}
+    t_fin = Thread(
+        target=lambda: results.setdefault(
+            "fin", run_daily_finalize(tmp_path, today_iso, tmp_path / ".env", dry_run=False, no_email=True)
+        )
+    )
+    t_fin.start()
+    assert in_validate.wait(5)
+
+    t_pre = Thread(
+        target=lambda: results.setdefault("pre", report_runner.run_daily_prefetch(tmp_path, today_iso, force=False))
+    )
+    t_pre.start()
+    release_validate.set()
+    t_fin.join(5)
+    t_pre.join(5)
+
+    assert results["fin"][0] == 0
+    assert results["pre"][0] == 1 and "archived while prefetch was running" in results["pre"][1]
+    persisted_deltas = json.loads((today_cache / "hard_data_delta.json").read_text())["deltas"]
+    assert persisted_deltas[0]["new_value"] == 6.0
+    archived_report = json.loads((tmp_path / f"reports/daily/{today_iso}.json").read_text())
+    assert real_validate_daily(archived_report, manifest=manifest, hard_data_deltas=persisted_deltas) == []
