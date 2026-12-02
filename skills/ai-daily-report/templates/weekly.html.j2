@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
 <meta name="color-scheme" content="light dark">
 <title>AI 周报 · {{ report.week_start }} ~ {{ report.week_end }}</title>
 <style>
@@ -35,16 +36,24 @@
     }
   }
   * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
   body {
     font-family: -apple-system, "PingFang SC", "Helvetica Neue", system-ui, sans-serif;
     font-size: 16px;
     line-height: 1.7;
     color: var(--fg);
     background: var(--bg);
-    margin: 0;
-    padding: 18px 16px 40px;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
   }
-  .container { max-width: 680px; margin: 0 auto; }
+  .container { max-width: 712px; margin: 0 auto; padding: 18px 16px 40px; }
   header { margin-bottom: 20px; }
   h1 { font-size: 26px; font-weight: 700; margin: 0 0 4px; }
   .meta { color: var(--muted); font-size: 13px; }
@@ -80,6 +89,7 @@
   }
   .tag {
     display: inline-block;
+    max-width: 100%;
     padding: 2px 8px;
     border-radius: 6px;
     font-size: 12px;

@@ -330,3 +330,58 @@ def test_weekly_render_html_md_outline_and_dingtalk_strict_validation(tmp_path):
     missing_cov = "\n".join(ln for ln in md_text.splitlines() if not ln.startswith("纳入日报："))
     with pytest.raises(ValueError, match="differs"):
         validate_readback_text(md_path, {"success": True, "markdown": missing_cov})
+
+
+def test_mobile_email_template_structure_guards(tmp_path):
+    daily_html_path, _ = render_bundle(_complex_daily(), output_dir=tmp_path, stem="daily-mobile")
+    weekly = {
+        "version": "2.0",
+        "type": "weekly",
+        "week_start": "2026-11-22",
+        "week_end": "2026-11-28",
+        "generated_at": "2026-11-29T08:25:00+08:00",
+        "source_days": {"used": ["2026-11-28"], "fallback_md": [], "missing": []},
+        "coverage_note": "覆盖",
+        "weekly_themes": [{"theme": "T", "synthesis": "S", "key_events": ["E"]}],
+        "models_update": [],
+        "agent_tracks": {k: {"headline_trend": "", "updates": []} for k in ("team_cloud", "super_agent", "personal_agent", "coding_agent", "infra_practice")},
+        "deep_reads": [],
+        "next_week_focus": {"risks": [], "next_actions": []},
+    }
+    weekly_html_path, _ = render_bundle(weekly, output_dir=tmp_path, stem="weekly-mobile")
+
+    for path in (daily_html_path, weekly_html_path):
+        html_text = path.read_text(encoding="utf-8")
+        soup = BeautifulSoup(html_text, "html.parser")
+        assert soup.find("meta", attrs={"name": "x-apple-disable-message-reformatting"}) is not None
+        style = soup.find("style").get_text()
+        assert "-webkit-text-size-adjust: 100%" in style
+        assert "word-wrap: break-word" in style
+        assert "overflow-wrap: anywhere" in style
+        # Root body must not carry horizontal padding (Apple Mail reformatting double-deducts it); padding belongs on .container.
+        body_block = re.search(r"(?:^|\n)\s*body\s*\{([^}]*)\}", style)
+        assert body_block is not None and "padding" not in body_block.group(1)
+        assert re.search(r"html,\s*body\s*\{[^}]*padding:\s*0\s*;", style, re.S) is not None
+        assert re.search(r"\.container\s*\{[^}]*padding:\s*18px\s+16px\s+40px\s*;", style, re.S) is not None
+
+    daily_soup = BeautifulSoup(daily_html_path.read_text(encoding="utf-8"), "html.parser")
+    daily_style = daily_soup.find("style").get_text()
+    table_block = re.search(r"(?:^|\n)\s*table\s*\{([^}]*)\}", daily_style)
+    assert table_block is not None
+    assert "min-width" not in table_block.group(1)
+    assert "table-layout: fixed" in table_block.group(1)
+    assert "::before" not in daily_style
+    assert ":nth-child(" not in daily_style
+    assert re.search(r"\.cell-label\s*\{[^}]*display:\s*none\s*;", daily_style, re.S) is not None
+    assert re.search(r"@media\s*\(max-width:\s*560px\)\s*\{.*?\.(?:bench-table\s+)?\.?cell-label\s*\{[^}]*display:\s*inline\s*;", daily_style, re.S) is not None
+    assert re.search(r"th,\s*td\s*\{[^}]*word-wrap:\s*break-word\s*;", daily_style, re.S) is not None
+
+    bench_tables = daily_soup.select("table.bench-table")
+    assert len(bench_tables) == 1
+    expected_labels = ["评测项目：", "测什么：", "本模型：", "关键对照：", "备注："]
+    for table in bench_tables:
+        rows = table.select("tbody tr")
+        assert len(rows) == 2
+        for row in rows:
+            labels = [span.get_text() for span in row.select("td > span.cell-label")]
+            assert labels == expected_labels
