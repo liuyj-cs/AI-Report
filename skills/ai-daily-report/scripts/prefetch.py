@@ -17,6 +17,15 @@ import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
 import requests
 
+from report_history import (
+    EVENT_DEDUP_DAYS,
+    INTERVIEW_DEDUP_DAYS,
+    PRODUCT_CHURN_DAYS,
+    REPO_COOLDOWN_DAYS,
+    SECTION_LABELS,
+    match_recent_url,
+    repo_seen_within_cooldown,
+)
 from time_window import SHANGHAI, check_timestamp_in_window, parse_aware_shanghai
 
 DEFAULT_TIMEOUT = 15
@@ -29,6 +38,16 @@ MAX_IN_WINDOW_PER_SOURCE = {
 }
 DEFAULT_MAX_IN_WINDOW = 20
 DEFAULT_MAX_RECENT_CANDIDATES = 8
+AGGREGATOR_ADAPTERS = {"aihot_api", "hn_api", "hn_show_api"}
+AIHOT_LOW_PRIORITY_CATEGORIES = {"tip", "opinion"}
+NON_PUBLICATION_TIME_WARNINGS = {
+    "atom_updated": "atom_updated，修订旧文亦会刷新",
+    "release_created": "release_created，需核对正式发布时间",
+    "repo_pushed": "repo_pushed，代码推送不等于新发版",
+    "repo_updated": "repo_updated，仓库元数据变动不等于新发版",
+    "model_modified": "model_modified，编辑模型卡亦会刷新",
+    "discovered_time": "discovered_time，聚合收录时间，非原始发布时刻",
+}
 
 SHELL_MARKERS = (
     "<title>just a moment",
@@ -239,6 +258,7 @@ def _fetch_rss(source: dict[str, Any], session: requests.Session, limiter: Domai
                         "url": link,
                         "published_at": pub,
                         "precision": "exact" if pub else "unknown",
+                        "time_basis": "rss_pubdate" if pub else "unknown",
                         "snippet": desc[:220],
                     }
                 )
@@ -249,7 +269,12 @@ def _fetch_rss(source: dict[str, Any], session: requests.Session, limiter: Domai
             title = _clean_text(_first_xml_text(node, ("atom:title", "title"), ns))
             link_el = _first_xml_child(node, ("atom:link[@rel='alternate']", "atom:link", "link"), ns)
             link = (link_el.attrib.get("href") or _clean_text(link_el.text or "")).strip() if link_el is not None else ""
-            pub = _parse_any_dt(_first_xml_text(node, ("atom:published", "atom:updated", "published", "updated"), ns))
+            pub_exact = _parse_any_dt(_first_xml_text(node, ("atom:published", "published"), ns))
+            if pub_exact:
+                pub, time_basis = pub_exact, "atom_published"
+            else:
+                upd = _parse_any_dt(_first_xml_text(node, ("atom:updated", "updated"), ns))
+                pub, time_basis = (upd, "atom_updated") if upd else (None, "unknown")
             summ = _clean_text(
                 BeautifulSoup(_first_xml_text(node, ("atom:summary", "atom:content", "summary", "content"), ns), "html.parser").get_text()
             )
@@ -260,6 +285,7 @@ def _fetch_rss(source: dict[str, Any], session: requests.Session, limiter: Domai
                         "url": link,
                         "published_at": pub,
                         "precision": "exact" if pub else "unknown",
+                        "time_basis": time_basis,
                         "snippet": summ[:220],
                     }
                 )
@@ -362,6 +388,7 @@ def _fetch_markdown_changelog(source: dict[str, Any], session: requests.Session,
                     "url": canonical_url,
                     "published_at": block_date if block_prec == "date_hint" else None,
                     "precision": block_prec,
+                    "time_basis": "changelog_date" if block_prec == "date_hint" else ("changelog_month" if block_prec == "month_only" else "unknown"),
                     "snippet": (f"[{block_date}] {snippet_src}" if block_prec == "month_only" and block_date else snippet_src)[:220],
                 }
             )
@@ -381,21 +408,21 @@ def _fetch_markdown_changelog(source: dict[str, Any], session: requests.Session,
     return {"status": "ok", "items": items}
 
 
-def _extract_html_date(node: Any, fallback_text: str) -> tuple[str | None, str]:
+def _extract_html_date(node: Any, fallback_text: str) -> tuple[str | None, str, str]:
     time_tag = node.find("time") if hasattr(node, "find") else None
     if time_tag is not None:
         raw_attr = (time_tag.get("datetime") or _clean_text(time_tag.get_text(" "))).strip()
         iso_day = _normalize_date_str(raw_attr)
         if iso_day:
-            return iso_day, "date_hint"
+            return iso_day, "date_hint", "html_time"
         dt_attr = _parse_any_dt(raw_attr)
         if dt_attr:
-            return dt_attr, "exact"
+            return dt_attr, "exact", "html_time"
     match = _HTML_DATE_RE.search(fallback_text)
     if match:
         raw_hit = match.group(1)
-        return (_normalize_date_str(raw_hit) or raw_hit), "date_hint"
-    return None, "unknown"
+        return (_normalize_date_str(raw_hit) or raw_hit), "date_hint", "html_text_date"
+    return None, "unknown", "unknown"
 
 
 def _is_usable_html_link(base_url: str, href: str, title: str) -> str | None:
@@ -462,7 +489,7 @@ def _fetch_html(source: dict[str, Any], session: requests.Session, limiter: Doma
         if not full_url or full_url in seen_urls:
             continue
         article_text = _clean_text(article.get_text(" "))
-        pub, precision = _extract_html_date(article, article_text)
+        pub, precision, time_basis = _extract_html_date(article, article_text)
         seen_urls.add(full_url)
         items.append(
             {
@@ -470,6 +497,7 @@ def _fetch_html(source: dict[str, Any], session: requests.Session, limiter: Doma
                 "url": full_url,
                 "published_at": pub,
                 "precision": precision,
+                "time_basis": time_basis,
                 "snippet": article_text[:220],
             }
         )
@@ -490,7 +518,7 @@ def _fetch_html(source: dict[str, Any], session: requests.Session, limiter: Doma
             full_url = _is_usable_html_link(url, a.get("href", ""), title)
             if not full_url or full_url in seen_urls:
                 continue
-            pub, precision = _extract_html_date(block, title)
+            pub, precision, time_basis = _extract_html_date(block, title)
             seen_urls.add(full_url)
             items.append(
                 {
@@ -498,6 +526,7 @@ def _fetch_html(source: dict[str, Any], session: requests.Session, limiter: Doma
                     "url": full_url,
                     "published_at": pub,
                     "precision": precision,
+                    "time_basis": time_basis,
                     "snippet": title[:220],
                 }
             )
@@ -511,7 +540,7 @@ def _fetch_html(source: dict[str, Any], session: requests.Session, limiter: Doma
                 block.parent if block.parent is not None and len(block.parent.find_all("a", href=True)) <= 2 else block
             )
             scope_text = _clean_text(scope.get_text(" "))
-            pub, precision = _extract_html_date(scope, scope_text)
+            pub, precision, time_basis = _extract_html_date(scope, scope_text)
             seen_urls.add(full_url)
             items.append(
                 {
@@ -519,6 +548,7 @@ def _fetch_html(source: dict[str, Any], session: requests.Session, limiter: Doma
                     "url": full_url,
                     "published_at": pub,
                     "precision": precision,
+                    "time_basis": time_basis,
                     "snippet": scope_text[:220],
                 }
             )
@@ -570,7 +600,12 @@ def _fetch_github_releases(source: dict[str, Any], session: requests.Session, li
         name = str(rel.get("name") or tag).strip()
         if not include_auto_builds and (_AUTO_BUILD_TAG_RE.search(tag) or _AUTO_BUILD_TAG_RE.search(name)):
             continue
-        pub = _parse_any_dt(rel.get("published_at") or rel.get("created_at"))
+        pub_exact = _parse_any_dt(rel.get("published_at"))
+        if pub_exact:
+            pub, time_basis = pub_exact, "release_published"
+        else:
+            created = _parse_any_dt(rel.get("created_at"))
+            pub, time_basis = (created, "release_created") if created else (None, "unknown")
         body = _clean_text(rel.get("body") or "")
         items.append(
             {
@@ -578,6 +613,7 @@ def _fetch_github_releases(source: dict[str, Any], session: requests.Session, li
                 "url": rel.get("html_url") or f"https://github.com/{repo}/releases",
                 "published_at": pub,
                 "precision": "exact" if pub else "unknown",
+                "time_basis": time_basis,
                 "snippet": body[:220],
             }
         )
@@ -604,13 +640,19 @@ def _fetch_github_org(source: dict[str, Any], session: requests.Session, limiter
     for repo in data:
         if not isinstance(repo, dict):
             continue
-        pub = _parse_any_dt(repo.get("pushed_at") or repo.get("updated_at"))
+        pushed = _parse_any_dt(repo.get("pushed_at"))
+        if pushed:
+            pub, time_basis = pushed, "repo_pushed"
+        else:
+            updated = _parse_any_dt(repo.get("updated_at"))
+            pub, time_basis = (updated, "repo_updated") if updated else (None, "unknown")
         items.append(
             {
                 "title": repo.get("full_name", ""),
                 "url": repo.get("html_url", ""),
                 "published_at": pub,
                 "precision": "exact" if pub else "unknown",
+                "time_basis": time_basis,
                 "snippet": _clean_text(repo.get("description") or "")[:220],
             }
         )
@@ -634,7 +676,12 @@ def _fetch_hf_org(source: dict[str, Any], session: requests.Session, limiter: Do
         if not isinstance(model, dict):
             continue
         mid = model.get("id") or model.get("modelId") or ""
-        pub = _parse_any_dt(model.get("createdAt") or model.get("lastModified"))
+        created = _parse_any_dt(model.get("createdAt"))
+        if created:
+            pub, time_basis = created, "model_created"
+        else:
+            modified = _parse_any_dt(model.get("lastModified"))
+            pub, time_basis = (modified, "model_modified") if modified else (None, "unknown")
         tags = ", ".join(model.get("tags", [])[:5]) if isinstance(model.get("tags"), list) else ""
         items.append(
             {
@@ -642,6 +689,7 @@ def _fetch_hf_org(source: dict[str, Any], session: requests.Session, limiter: Do
                 "url": f"https://huggingface.co/{mid}",
                 "published_at": pub,
                 "precision": "exact" if pub else "unknown",
+                "time_basis": time_basis,
                 "snippet": f"pipeline={model.get('pipeline_tag', '')} tags={tags}"[:220],
             }
         )
@@ -696,8 +744,11 @@ def _fetch_aihot(source: dict[str, Any], window: dict[str, Any], session: reques
                 continue
             pub_raw = row.get("publishedAt")
             disc_raw = row.get("discoveredAt")
-            sort_iso = _parse_any_dt(pub_raw or disc_raw)
-            precision = "exact" if pub_raw else "inferred"
+            pub_iso = _parse_any_dt(pub_raw)
+            disc_iso = _parse_any_dt(disc_raw)
+            sort_iso = pub_iso or disc_iso
+            precision = "exact" if pub_iso else ("inferred" if disc_iso else "unknown")
+            time_basis = "post_time" if pub_iso else ("discovered_time" if disc_iso else "unknown")
             if sort_iso:
                 dt = parse_aware_shanghai(sort_iso, "aihot_sort")
                 if earliest_sort_dt is None or dt < earliest_sort_dt:
@@ -707,15 +758,32 @@ def _fetch_aihot(source: dict[str, Any], window: dict[str, Any], session: reques
                     continue
             links = row.get("links") if isinstance(row.get("links"), dict) else {}
             orig = links.get("original") or row.get("url") or ""
-            items.append(
-                {
-                    "title": _clean_text(row.get("title") or ""),
-                    "url": orig,
-                    "published_at": sort_iso,
-                    "precision": precision,
-                    "snippet": _clean_text(row.get("summary") or row.get("sourceName") or "")[:220],
-                }
-            )
+            title = _clean_text(row.get("title") or "")
+            raw_orig_title = _clean_text(row.get("originalTitle") or "")
+            src_obj = row.get("source") if isinstance(row.get("source"), dict) else {}
+            source_name = _clean_text(src_obj.get("name") or row.get("sourceName") or "")
+            category = _clean_text(row.get("category") or "").lower()
+            raw_score = row.get("score")
+            score = raw_score if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool) else None
+            rec: dict[str, Any] = {
+                "title": title,
+                "url": orig,
+                "published_at": sort_iso,
+                "precision": precision,
+                "time_basis": time_basis,
+                "snippet": _clean_text(row.get("summary") or source_name or "")[:220],
+            }
+            if disc_iso:
+                rec["discovered_at"] = disc_iso
+            if raw_orig_title and raw_orig_title.lower() != title.lower():
+                rec["original_title"] = raw_orig_title[:160]
+            if source_name:
+                rec["source_name"] = source_name[:100]
+            if category:
+                rec["category"] = category
+            if score is not None:
+                rec["score"] = score
+            items.append(rec)
 
         page_info = body.get("page") if isinstance(body.get("page"), dict) else {}
         has_more = bool(page_info.get("hasMore"))
@@ -776,6 +844,7 @@ def _load_hn_stories(url: str, limit: int, session: requests.Session, limiter: D
                 "url": obj.get("url") or f"https://news.ycombinator.com/item?id={sid}",
                 "published_at": pub,
                 "precision": "exact" if pub else "unknown",
+                "time_basis": "hn_submit" if pub else "unknown",
                 "snippet": f"score={obj.get('score', 0)} comments={obj.get('descendants', 0)} hn=https://news.ycombinator.com/item?id={sid}",
                 "_text": _clean_text(obj.get("text") or ""),
             }
@@ -1059,19 +1128,151 @@ def _item_calendar_date(item: dict[str, Any]) -> date | None:
         return None
 
 
-def _seen_within_cooldown(slug: str, seen_repos: dict[str, Any] | None, target: date, cooldown_days: int = 30) -> bool:
-    if not seen_repos or not isinstance(seen_repos.get("repos"), dict):
-        return False
-    lower_map = {str(k).lower(): v for k, v in seen_repos["repos"].items() if isinstance(v, dict)}
-    rec = lower_map.get(slug.lower())
-    if not rec:
-        return False
-    try:
-        last_listed = date.fromisoformat(str(rec.get("last_listed", "")))
-    except ValueError:
-        return False
-    delta = (target - last_listed).days
-    return 0 <= delta <= cooldown_days
+def _effective_time_basis(item: dict[str, Any], adapter: str) -> str:
+    basis = str(item.get("time_basis") or "").strip()
+    if basis:
+        return basis
+    prec = str(item.get("precision") or "unknown")
+    if adapter == "aihot_api":
+        return "post_time" if prec == "exact" else ("discovered_time" if prec == "inferred" else "unknown")
+    if adapter in {"hn_api", "hn_show_api"}:
+        return "hn_submit" if prec == "exact" else "unknown"
+    if adapter == "github_org":
+        return "repo_pushed" if prec == "exact" else "unknown"
+    return prec
+
+
+def _format_time_tag(item: dict[str, Any], adapter: str) -> str:
+    basis = _effective_time_basis(item, adapter)
+    warn = NON_PUBLICATION_TIME_WARNINGS.get(basis)
+    if warn:
+        return f"⚠️{warn}"
+    return basis
+
+
+def _recent_url_badge(url: str, recent_history: dict[str, Any] | None) -> str:
+    hit = match_recent_url(url, recent_history)
+    if hit is None:
+        return ""
+    suffix = " 观察" if hit.get("is_watchlist") else ""
+    short_title = str(hit.get("title") or "").replace("\n", " ").strip()[:28]
+    title_part = f" {short_title}" if short_title else ""
+    return f"[同链曾引:{hit['date']}{suffix}{title_part}] "
+
+
+def _order_aihot_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep core news categories before tip/opinion without deleting any item."""
+    core: list[dict[str, Any]] = []
+    deprioritized: list[dict[str, Any]] = []
+    for item in items:
+        cat = str(item.get("category") or "").lower()
+        if cat in AIHOT_LOW_PRIORITY_CATEGORIES:
+            deprioritized.append(item)
+        else:
+            core.append(item)
+    return core + deprioritized
+
+
+def _format_aggregator_item(item: dict[str, Any], adapter: str, recent_history: dict[str, Any] | None) -> str:
+    pub = item.get("published_at") or "unknown"
+    time_tag = _format_time_tag(item, adapter)
+    title = str(item.get("title") or "").replace("\n", " ")
+    url = str(item.get("url") or "")
+    snip = str(item.get("snippet") or "")
+    prefix_parts: list[str] = []
+    recent_badge = _recent_url_badge(url, recent_history)
+    if recent_badge:
+        prefix_parts.append(recent_badge.strip())
+    cat = str(item.get("category") or "").strip()
+    if cat:
+        prefix_parts.append(f"[{cat}]")
+    source_name = str(item.get("source_name") or "").strip()
+    if source_name:
+        prefix_parts.append(f"[{source_name}]")
+    prefix = (" ".join(prefix_parts) + " ") if prefix_parts else ""
+    orig_title = str(item.get("original_title") or "").replace("\n", " ").strip()
+    orig_part = f" ｜ 原题: {orig_title}" if orig_title else ""
+    score = item.get("score")
+    score_part = f" score={score}" if isinstance(score, (int, float)) and not isinstance(score, bool) else ""
+    return f"- {prefix}[{title}]({url}){orig_part} | `time={pub}` ({time_tag}{score_part}) | {snip}"
+
+
+_CN_NUMS = ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+
+
+def _sec_heading(idx: int, title: str) -> str:
+    num = _CN_NUMS[idx - 1] if 1 <= idx <= len(_CN_NUMS) else str(idx)
+    return f"## {num}、{title}"
+
+
+def _format_recent_history_section(recent_history: dict[str, Any], sec_idx: int) -> list[str]:
+    lines = ["", _sec_heading(sec_idx, "近期已报道索引（跨日去重与高频追踪提醒，严禁旧闻复读）")]
+    scanned = recent_history.get("scanned_dates") or []
+    missing_7d = recent_history.get("missing_dates_7d") or []
+    unreadable = recent_history.get("unreadable_dates") or []
+    if not scanned:
+        lines.append("- 目标日期前 30 日内暂无正式日报归档，跨日排重请结合一手首发日期核验。")
+        return lines
+
+    cov = f"- 已扫描正式归档 {len(scanned)} 份（`{scanned[0]}` ~ `{scanned[-1]}`）"
+    if missing_7d:
+        cov += f"；近 {PRODUCT_CHURN_DAYS} 日缺失归档：{', '.join(missing_7d)}（缺失日不代表无事件）"
+    if unreadable:
+        cov += f"；损坏跳过：{', '.join(unreadable)}"
+    lines.append(cov)
+
+    prod_days = recent_history.get("agent_product_days_7d") or {}
+    frequent = sorted(
+        (
+            (len(rec.get("dates") or []), rec.get("label", key), rec.get("dates") or [])
+            for key, rec in prod_days.items()
+            if isinstance(rec, dict) and len(rec.get("dates") or []) >= 2
+        ),
+        key=lambda row: (-row[0], row[1].lower()),
+    )
+    if frequent:
+        freq_text = "；".join(f"{label}（{cnt} 天，最近 {dates[-1]}）" for cnt, label, dates in frequent[:12])
+        lines.append(f"- **近 {PRODUCT_CHURN_DAYS} 日高频追踪产品**：{freq_text}（常规小补丁/日常 beta 请跳过，仅在出现新机制或里程碑时再报）")
+
+    entries = recent_history.get("entries") or []
+    recent_7d = [e for e in entries if isinstance(e.get("days_ago"), int) and 0 < e["days_ago"] <= PRODUCT_CHURN_DAYS]
+    older_horizon = [
+        e
+        for e in entries
+        if isinstance(e.get("days_ago"), int)
+        and (
+            (PRODUCT_CHURN_DAYS < e["days_ago"] <= EVENT_DEDUP_DAYS)
+            or (e.get("section") == "interviews" and EVENT_DEDUP_DAYS < e["days_ago"] <= INTERVIEW_DEDUP_DAYS)
+        )
+    ]
+
+    if recent_7d:
+        lines.append(f"### 近 {PRODUCT_CHURN_DAYS} 日已报道条目（含观察清单，共 {len(recent_7d)} 条）")
+        for entry in recent_7d:
+            sec_lbl = SECTION_LABELS.get(str(entry.get("section")), str(entry.get("section")))
+            title = str(entry.get("title") or "").replace("\n", " ")
+            lines.append(f"- `{entry['date']}` [{sec_lbl}] {title}")
+
+    if older_horizon:
+        lines.append(
+            f"### 更早期窗口内已报道条目（8–{EVENT_DEDUP_DAYS} 日全栏目，15–{INTERVIEW_DEDUP_DAYS} 日访谈，共 {len(older_horizon)} 条）"
+        )
+        for entry in older_horizon:
+            sec_lbl = SECTION_LABELS.get(str(entry.get("section")), str(entry.get("section")))
+            title = str(entry.get("title") or "").replace("\n", " ")
+            lines.append(f"- `{entry['date']}` [{sec_lbl}] {title}")
+
+    repos = recent_history.get("repos") or {}
+    if repos:
+        repo_list = sorted(
+            ((rec["dates"][-1], rec.get("slug", key)) for key, rec in repos.items() if isinstance(rec, dict) and rec.get("dates")),
+            reverse=True,
+        )
+        if repo_list:
+            repo_text = "、".join(f"`{slug}` ({last_day})" for last_day, slug in repo_list[:30])
+            lines.append(f"- **近 {REPO_COOLDOWN_DAYS} 日工程栏已录仓库**：{repo_text}")
+
+    return lines
 
 
 def format_prefetch_digest(
@@ -1080,14 +1281,15 @@ def format_prefetch_digest(
     target_date: str,
     *,
     hard_data_deltas: list[dict[str, Any]] | None = None,
-    seen_repos: dict[str, Any] | None = None,
+    recent_history: dict[str, Any] | None = None,
 ) -> str:
-    """Render a tiered, low-noise Markdown candidate digest for the AI editor."""
+    """Render a tiered, provenance-preserving Markdown candidate digest for the AI editor."""
     day = date.fromisoformat(target_date)
     yesterday = (day - timedelta(days=1)).isoformat()
     window = raw_payload["window"]
 
-    in_window_by_group: dict[str, list[tuple[dict[str, Any], list[dict[str, Any]]]]] = defaultdict(list)
+    direct_in_window_by_group: dict[str, list[tuple[dict[str, Any], list[dict[str, Any]]]]] = defaultdict(list)
+    aggregator_in_window: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     recent_by_group: dict[str, list[tuple[dict[str, Any], list[dict[str, Any]]]]] = defaultdict(list)
     fallback_needed: list[dict[str, Any]] = []
     quiet_sources: list[str] = []
@@ -1122,25 +1324,29 @@ def format_prefetch_digest(
                 tier2.append(item)
 
         if tier1:
-            in_window_by_group[grp].append((src, tier1))
+            if adapter in AGGREGATOR_ADAPTERS:
+                aggregator_in_window.append((src, tier1))
+            else:
+                direct_in_window_by_group[grp].append((src, tier1))
         if tier2:
             recent_by_group[grp].append((src, tier2))
         if status == "ok" and not tier1 and not tier2:
             quiet_sources.append(f"{src['name']}（{len(items)} 条历史内容已折叠）")
 
+    sec_idx = 1
     lines = [
         f"# 预抓取分级候选索引 · {target_date}",
         f"- 锁定窗口：`{window['start']}` ~ `{window['end']}`（`inclusive_start={window['inclusive_start']}`）",
         "",
-        "## 一、窗口内精确命中（优先审阅）",
+        _sec_heading(sec_idx, "直连官方源窗口内命中（一手时间，仍须核对更新类型）"),
     ]
 
-    any_tier1 = False
+    any_direct = False
     for grp in GROUP_ORDER:
-        entries = in_window_by_group.get(grp) or []
+        entries = direct_in_window_by_group.get(grp) or []
         if not entries:
             continue
-        any_tier1 = True
+        any_direct = True
         lines.append(f"### {GROUP_TITLES.get(grp, grp)}")
         for src, matched in entries:
             cap = MAX_IN_WINDOW_PER_SOURCE.get(src["adapter"], DEFAULT_MAX_IN_WINDOW)
@@ -1148,19 +1354,48 @@ def format_prefetch_digest(
             lines.append(f"#### {src['name']} [{src['status']}] — 窗口内 {len(matched)} 条{note}")
             for item in matched[:cap]:
                 pub = item.get("published_at") or "unknown"
-                prec = item.get("precision", "unknown")
-                inferred_warn = " ⚠️发现时间，需一跳核实原始发布时刻" if prec == "inferred" else ""
-                title = item.get("title", "").replace("\n", " ")
-                url = item.get("url", "")
-                snip = item.get("snippet", "")
-                lines.append(f"- [{title}]({url}) | `time={pub}` ({prec}{inferred_warn}) | {snip}")
+                time_tag = _format_time_tag(item, src["adapter"])
+                title = str(item.get("title") or "").replace("\n", " ")
+                url = str(item.get("url") or "")
+                snip = str(item.get("snippet") or "")
+                badge = _recent_url_badge(url, recent_history)
+                lines.append(f"- {badge}[{title}]({url}) | `time={pub}` ({time_tag}) | {snip}")
             if len(matched) > cap:
                 lines.append(f"- *已省略其余 {len(matched) - cap} 条窗口内记录，详见 `prefetch_raw.json`*")
         lines.append("")
-    if not any_tier1:
-        lines.extend(["- 本窗口内直连与聚合精确时间戳源暂无直接命中，请重点核查下方第二、三级清单。", ""])
+    if not any_direct:
+        lines.extend(["- 本窗口内直连官方源暂无精确时间戳命中，请继续审阅下方聚合线索与日期候选。", ""])
 
-    lines.append("## 二、近 7 日日期候选、14 日工程长文与榜单新锐（入正稿前须核实时间）")
+    sec_idx += 1
+    lines.append(_sec_heading(sec_idx, "聚合与社区线索（发帖/提交/收录时间，非一手首发时刻，入正稿前必做一跳首发日期核验）"))
+    if not aggregator_in_window:
+        lines.extend(["- 本窗口内聚合与社区源暂无命中。", ""])
+    else:
+        for src, matched in aggregator_in_window:
+            adapter = src["adapter"]
+            cap = MAX_IN_WINDOW_PER_SOURCE.get(adapter, DEFAULT_MAX_IN_WINDOW)
+            ordered = _order_aihot_items(matched) if adapter == "aihot_api" else matched
+            note = f" — 关注：{src['focus_note']}" if src.get("focus_note") else ""
+            extra_hint = "（主类优先，`tip/opinion` 后排）" if adapter == "aihot_api" else ""
+            lines.append(f"#### {src['name']} [{src['status']}] — 窗口内 {len(matched)} 条{extra_hint}{note}")
+            for item in ordered[:cap]:
+                lines.append(_format_aggregator_item(item, adapter, recent_history))
+            if len(ordered) > cap:
+                omitted = ordered[cap:]
+                if adapter == "aihot_api":
+                    omitted_low = sum(
+                        1 for it in omitted if str(it.get("category") or "").lower() in AIHOT_LOW_PRIORITY_CATEGORIES
+                    )
+                    omitted_core = len(omitted) - omitted_low
+                    lines.append(
+                        f"- *已省略其余 {omitted_core} 条主类线索与 {omitted_low} 条 tip/opinion 线索，详见 `prefetch_raw.json`*"
+                    )
+                else:
+                    lines.append(f"- *已省略其余 {len(omitted)} 条窗口内记录，详见 `prefetch_raw.json`*")
+            lines.append("")
+
+    sec_idx += 1
+    lines.append(_sec_heading(sec_idx, "近 7 日日期候选、14 日工程长文与榜单新锐（入正稿前须核实时间）"))
     any_tier2 = False
     for grp in GROUP_ORDER:
         entries = recent_by_group.get(grp) or []
@@ -1173,23 +1408,28 @@ def format_prefetch_digest(
             lines.append(f"#### {src['name']} [{src['status']}] — 候选 {len(matched)} 条")
             for item in matched[:cap]:
                 pub = item.get("published_at") or "unknown"
-                prec = item.get("precision", "unknown")
-                title = item.get("title", "").replace("\n", " ")
-                url = item.get("url", "")
-                snip = item.get("snippet", "")
-                badge = ""
+                time_tag = _format_time_tag(item, src["adapter"])
+                title = str(item.get("title") or "").replace("\n", " ")
+                url = str(item.get("url") or "")
+                snip = str(item.get("snippet") or "")
+                badges: list[str] = []
+                recent_badge = _recent_url_badge(url, recent_history)
+                if recent_badge:
+                    badges.append(recent_badge.strip())
                 if src.get("allow_undated_html"):
                     slug = _extract_github_slug(url)
-                    if slug and not _seen_within_cooldown(slug, seen_repos, day):
-                        badge = "[近30日工程栏未收录] "
-                lines.append(f"- {badge}[{title}]({url}) | `time={pub}` ({prec}) | {snip}")
+                    if slug and repo_seen_within_cooldown(slug, recent_history, target_date=target_date) is None:
+                        badges.append("[近30日工程栏未收录]")
+                badge_str = (" ".join(badges) + " ") if badges else ""
+                lines.append(f"- {badge_str}[{title}]({url}) | `time={pub}` ({time_tag}) | {snip}")
             if len(matched) > cap:
                 lines.append(f"- *已省略其余 {len(matched) - cap} 条近期待核实记录*")
         lines.append("")
     if not any_tier2:
         lines.extend(["- 暂无近期待核实日期候选。", ""])
 
-    lines.append("## 三、覆盖不全 / 重点追踪需搜索兜底清单")
+    sec_idx += 1
+    lines.append(_sec_heading(sec_idx, "覆盖不全 / 重点追踪需搜索兜底清单"))
     if not fallback_needed:
         lines.append("- 所有预抓源均成功返回带时间内容。")
     else:
@@ -1199,16 +1439,18 @@ def format_prefetch_digest(
             reason = src.get("error") or "需主动检索核实"
             lines.append(f"- **{src['name']}** (`{src['status']}`: {reason}){focus} → 建议搜索：`{q}`")
 
-    lines.extend(["", "## 四、开放搜索词（含早期黑马首发雷达，请逐组执行）"])
+    sec_idx += 1
+    lines.extend(["", _sec_heading(sec_idx, "开放搜索词（含早期黑马首发雷达，请逐组执行）")])
     for key, queries in (whitelist.get("open_search_queries") or {}).items():
         lines.append(f"### {key}")
         for q in queries:
             lines.append(f"- `{q.replace('{date}', target_date).replace('{yesterday}', yesterday)}`")
 
     if hard_data_deltas is not None:
+        sec_idx += 1
         changed = [d for d in hard_data_deltas if isinstance(d, dict) and d.get("status") == "changed" and d.get("model")]
         basis_reset = [d for d in hard_data_deltas if isinstance(d, dict) and d.get("status") == "basis_changed" and d.get("model")]
-        lines.extend(["", "## 五、核心路由模型池 OpenRouter 报价变动摘要"])
+        lines.extend(["", _sec_heading(sec_idx, "核心路由模型池 OpenRouter 报价变动摘要")])
         lines.append(
             "- *说明：OpenRouter 反映平台当前头部/路由供应商报价（开源权重模型可能随第三方供应商挂单波动，定性“官方降价”前须核实厂商官网）。*"
         )
@@ -1227,8 +1469,13 @@ def format_prefetch_digest(
                     f"- **basis_changed（仅可作 snapshot，禁写涨跌）** `{d.get('model')}` · `{d.get('metric', '')}`: 当前标准峰值价 {d.get('new_value')} {d.get('unit', '')}"
                 )
 
+    if recent_history is not None:
+        sec_idx += 1
+        lines.extend(_format_recent_history_section(recent_history, sec_idx))
+
     if quiet_sources:
-        lines.extend(["", "## 六、窗口内静默源汇总（历史旧文已自动折叠）"])
+        sec_idx += 1
+        lines.extend(["", _sec_heading(sec_idx, "窗口内静默源汇总（历史旧文已自动折叠）")])
         lines.append("- " + "；".join(quiet_sources))
 
     return "\n".join(lines).strip() + "\n"

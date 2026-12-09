@@ -377,13 +377,28 @@ def test_github_releases_filters_auto_builds_and_undated_html_triggers_search():
     assert by_name["Static Nav Docs"]["status"] == "undated_needs_search"
     assert by_name["GitHub Trending"]["status"] == "ok"
 
-    seen = {"version": "2.0", "repos": {"tobi/qmd": {"first_seen": "2026-11-15", "last_listed": "2026-11-20"}}}
-    digest = format_prefetch_digest(raw, whitelist, "2026-11-29", seen_repos=seen)
+    recent_history = {
+        "version": "2.0",
+        "target_date": "2026-11-29",
+        "scanned_dates": ["2026-11-20"],
+        "missing_dates_7d": [],
+        "unreadable_dates": [],
+        "repos": {"tobi/qmd": {"slug": "tobi/qmd", "dates": ["2026-11-20"]}},
+        "entries": [],
+        "by_url": {},
+        "by_dedup_key": {},
+        "agent_product_days_7d": {},
+    }
+    digest = format_prefetch_digest(raw, whitelist, "2026-11-29", recent_history=recent_history)
     assert "v0.23.0-beta.1" in digest
     assert "v0.23.1.dev20261129" not in digest
     assert "Static Nav Docs" in digest and "undated_needs_search" in digest
     assert "[近30日工程栏未收录] [omnigent-ai / omnigent]" in digest
     assert "[近30日工程栏未收录] [tobi / qmd]" not in digest
+    # Dynamic section numbering never skips numerals when hard_data_deltas is omitted
+    assert "## 五、开放搜索词" in digest
+    assert "## 六、近期已报道索引" in digest
+    assert "## 七、近期已报道索引" not in digest
 
 
 def test_hn_show_filter_and_openrouter_peak_canonicalization_and_long_rss_in_window():
@@ -479,3 +494,231 @@ def test_hn_show_filter_and_openrouter_peak_canonicalization_and_long_rss_in_win
     digest = format_prefetch_digest(raw, whitelist, "2026-11-29")
     assert "In-window item 26" in digest
     assert "Old 0" not in digest
+
+
+def test_aihot_preserves_provenance_deprioritizes_tips_and_separates_aggregators():
+    window = compute_daily_window("2026-12-08", "2026-12-08T07:05:00+08:00", prev_window_end="2026-12-07T07:01:35+08:00")
+    whitelist = {
+        "team_cloud_agents": [
+            {"name": "Kortix", "adapter": "github_releases", "repo": "kortix-ai/CompanyOS"},
+        ],
+        "aggregators_hard_data": [
+            {"name": "AI HOT", "adapter": "aihot_api", "url": "https://aihot.virxact.com/api/v1/items?mode=all"},
+            {"name": "HN", "adapter": "hn_api", "url": "https://hacker-news.firebaseio.com/v0/topstories.json"},
+        ],
+    }
+
+    aihot_items = [
+        {
+            "title": "Anthropic 推出 Claude Duet：会主动发消息的智能体助手",
+            "originalTitle": "Advent of Claude 2026 - Day 7 - Claude - Duet",
+            "summary": "Ado Kukic 介绍 Claude Duet 研究预览。",
+            "source": {"name": "X：Ado Kukic（Anthropic 开发者关系） (@adocomplete)"},
+            "category": "ai-products",
+            "score": 52,
+            "publishedAt": "2026-12-07T20:49:50.000Z",
+            "discoveredAt": "2026-12-07T20:55:00.000Z",
+            "links": {"original": "https://x.com/adocomplete/status/2130042118613967068"},
+        },
+        {
+            "title": "某个提示词技巧帖",
+            "originalTitle": "Use this prompt trick every day",
+            "summary": "技巧汇总。",
+            "source": {"name": "X：Someone (@tipster)"},
+            "category": "tip",
+            "score": 90,
+            "publishedAt": "2026-12-07T22:00:00.000Z",
+            "links": {"original": "https://x.com/tipster/status/1"},
+        },
+    ]
+    # Add 59 more core items + 5 more tips so total=66 (>60 cap): all 60 core items must win over tips
+    for idx in range(59):
+        aihot_items.append(
+            {
+                "title": f"核心发布 #{idx}",
+                "summary": "正式发布",
+                "source": {"name": "Official"},
+                "category": "ai-models",
+                "publishedAt": f"2026-12-07T10:{idx:02d}:00.000Z",
+                "links": {"original": f"https://example.com/core-{idx}"},
+            }
+        )
+    for idx in range(5):
+        aihot_items.append(
+            {
+                "title": f"多余观点帖 #{idx}",
+                "summary": "观点",
+                "source": {"name": "Opinion"},
+                "category": "opinion",
+                "publishedAt": f"2026-12-07T22:1{idx}:00.000Z",
+                "links": {"original": f"https://example.com/opinion-{idx}"},
+            }
+        )
+
+    def handler(url, _h, _t):
+        if "repos/kortix-ai/CompanyOS/releases" in url:
+            return FakeResponse(
+                200,
+                json_data=[
+                    {
+                        "tag_name": "v0.18.2",
+                        "name": "v0.18.2",
+                        "published_at": "2026-12-07T19:49:21Z",
+                        "html_url": "https://github.com/kortix-ai/CompanyOS/releases/tag/v0.18.2",
+                        "body": "API approvals",
+                    }
+                ],
+            )
+        if "aihot.virxact.com" in url:
+            return FakeResponse(200, headers={"Content-Type": "application/json"}, json_data={"items": aihot_items, "page": {"hasMore": False}})
+        if "topstories.json" in url:
+            return FakeResponse(200, headers={"Content-Type": "application/json"}, json_data=[42])
+        if "v0/item/42.json" in url:
+            return FakeResponse(
+                200,
+                headers={"Content-Type": "application/json"},
+                json_data={"title": "Old blog post trending on HN", "time": 1796670000, "url": "https://blog.example/old"},
+            )
+        raise AssertionError(f"unexpected {url}")
+
+    raw, _ = run_prefetch(whitelist, window, "2026-12-08", session=FakeSession(handler))
+    by_name = {s["name"]: s for s in raw["sources"]}
+    duet_raw = by_name["AI HOT"]["items"][0]
+    assert duet_raw["original_title"] == "Advent of Claude 2026 - Day 7 - Claude - Duet"
+    assert duet_raw["source_name"] == "X：Ado Kukic（Anthropic 开发者关系） (@adocomplete)"
+    assert duet_raw["category"] == "ai-products"
+    assert duet_raw["score"] == 52
+    assert duet_raw["time_basis"] == "post_time"
+    assert duet_raw["discovered_at"] == "2026-12-08T04:55:00+08:00"
+    assert len(by_name["AI HOT"]["items"]) == 66  # raw retains everything
+
+    digest = format_prefetch_digest(raw, whitelist, "2026-12-08")
+    sec1_pos = digest.index("## 一、直连官方源窗口内命中")
+    sec2_pos = digest.index("## 二、聚合与社区线索")
+    kortix_pos = digest.index("kortix-ai/CompanyOS v0.18.2")
+    duet_pos = digest.index("Advent of Claude 2026 - Day 7 - Claude - Duet")
+    hn_pos = digest.index("Old blog post trending on HN")
+    assert sec1_pos < kortix_pos < sec2_pos < duet_pos < hn_pos
+    assert "[ai-products] [X：Ado Kukic（Anthropic 开发者关系） (@adocomplete)]" in digest
+    assert "(post_time score=52)" in digest
+    assert "(hn_submit)" in digest
+    # All 60 core items occupy the 60-item AI HOT cap; tips/opinions do not crowd out core items
+    assert "核心发布 #58" in digest
+    assert "某个提示词技巧帖" not in digest
+    assert "已省略其余 0 条主类线索与 6 条 tip/opinion 线索" in digest
+
+
+def test_non_publication_time_basis_warnings_across_adapters():
+    window = compute_daily_window("2026-12-08", "2026-12-08T07:05:00+08:00", prev_window_end="2026-12-07T07:01:35+08:00")
+    atom_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        '<entry><title>Edited Old Post</title>'
+        '<link rel="alternate" href="https://example.com/edited"/>'
+        '<updated>2026-12-07T18:00:00Z</updated>'
+        '<summary>Fixed typo</summary></entry></feed>'
+    )
+    whitelist = {
+        "frontier_models": [
+            {"name": "Atom Updated Feed", "adapter": "rss", "url": "https://example.com/atom.xml"},
+            {"name": "Org Push Feed", "adapter": "github_org", "org": "example-org"},
+            {"name": "HF Modified Feed", "adapter": "hf_org", "org": "example-hf"},
+        ],
+        "team_cloud_agents": [
+            {"name": "CreatedOnly Release", "adapter": "github_releases", "repo": "org/rel"},
+        ],
+    }
+
+    def handler(url, _h, _t):
+        if "atom.xml" in url:
+            return FakeResponse(200, text=atom_xml)
+        if "orgs/example-org/repos" in url:
+            return FakeResponse(
+                200,
+                json_data=[{"full_name": "example-org/repo", "html_url": "https://github.com/example-org/repo", "pushed_at": "2026-12-07T19:00:00Z", "description": "README tweak"}],
+            )
+        if "huggingface.co/api/models" in url:
+            return FakeResponse(
+                200,
+                json_data=[{"id": "example-hf/old-model", "lastModified": "2026-12-07T19:30:00Z", "tags": ["text"]}],
+            )
+        if "repos/org/rel/releases" in url:
+            return FakeResponse(
+                200,
+                json_data=[{"tag_name": "v1.0", "name": "v1.0", "created_at": "2026-12-07T20:00:00Z", "html_url": "https://github.com/org/rel/releases/tag/v1.0", "body": "draft"}],
+            )
+        raise AssertionError(f"unexpected {url}")
+
+    raw, _ = run_prefetch(whitelist, window, "2026-12-08", session=FakeSession(handler))
+    by_name = {s["name"]: s for s in raw["sources"]}
+    assert by_name["Atom Updated Feed"]["items"][0]["time_basis"] == "atom_updated"
+    assert by_name["Org Push Feed"]["items"][0]["time_basis"] == "repo_pushed"
+    assert by_name["HF Modified Feed"]["items"][0]["time_basis"] == "model_modified"
+    assert by_name["CreatedOnly Release"]["items"][0]["time_basis"] == "release_created"
+
+    digest = format_prefetch_digest(raw, whitelist, "2026-12-08")
+    assert "⚠️atom_updated" in digest
+    assert "⚠️repo_pushed" in digest
+    assert "⚠️model_modified" in digest
+    assert "⚠️release_created" in digest
+
+
+def test_shared_changelog_url_badge_shows_prior_title_and_interview_21d_horizon():
+    window = compute_daily_window("2026-12-09", "2026-12-09T07:05:00+08:00", prev_window_end="2026-12-08T07:01:30+08:00")
+    dust_md = "# Changelog\n\n**December 9, 2026**\n\n## New approvals\n\nNew controls.\n"
+    whitelist = {
+        "team_cloud_agents": [
+            {"name": "Dust Changelog", "adapter": "markdown_changelog", "url": "https://docs.dust.tt/docs/changelog.md"},
+        ],
+        "aggregators_hard_data": [
+            {"name": "AI HOT", "adapter": "aihot_api", "url": "https://aihot.virxact.com/api/v1/items?mode=all"},
+        ],
+    }
+
+    def handler(url, _h, _t):
+        if "dust.tt" in url:
+            return FakeResponse(200, text=dust_md)
+        if "aihot.virxact.com" in url:
+            return FakeResponse(
+                200,
+                headers={"Content-Type": "application/json"},
+                json_data={
+                    "items": [
+                        {
+                            "title": "旧访谈转发",
+                            "summary": "18天前的访谈",
+                            "publishedAt": "2026-12-08T20:00:00Z",
+                            "links": {"original": "https://x.com/host/status/555?s=20&t=xyz"},
+                        }
+                    ],
+                    "page": {"hasMore": False},
+                },
+            )
+        raise AssertionError(f"unexpected {url}")
+
+    raw, _ = run_prefetch(whitelist, window, "2026-12-09", session=FakeSession(handler))
+    recent_history = {
+        "version": "2.0",
+        "target_date": "2026-12-09",
+        "scanned_dates": ["2026-11-21", "2026-12-08"],
+        "missing_dates_7d": [],
+        "unreadable_dates": [],
+        "repos": {},
+        "entries": [
+            {"date": "2026-12-08", "days_ago": 1, "section": "watchlist", "is_watchlist": True, "title": "CSV 导出"},
+            {"date": "2026-11-21", "days_ago": 18, "section": "interviews", "is_watchlist": False, "title": "老访谈"},
+        ],
+        "by_url": {
+            "https://docs.dust.tt/docs/changelog": [
+                {"date": "2026-12-08", "days_ago": 1, "section": "watchlist", "is_watchlist": True, "title": "CSV 导出"}
+            ],
+            "https://x.com/host/status/555": [
+                {"date": "2026-11-21", "days_ago": 18, "section": "interviews", "is_watchlist": False, "title": "老访谈"}
+            ],
+        },
+        "by_dedup_key": {},
+        "agent_product_days_7d": {},
+    }
+    digest = format_prefetch_digest(raw, whitelist, "2026-12-09", recent_history=recent_history)
+    assert "[同链曾引:2026-12-08 观察 CSV 导出]" in digest
+    assert "[同链曾引:2026-11-21 老访谈]" in digest

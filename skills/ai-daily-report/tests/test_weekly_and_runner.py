@@ -3,8 +3,8 @@ import os
 import time
 
 from archive import cleanup_cache
+from report_history import canonicalize_url, check_report_advisories, load_recent_history, repo_seen_within_cooldown
 from report_runner import run_daily_finalize, run_daily_init, run_weekly_finalize, run_weekly_init
-from seen_repos import check_seen_repos, load_seen_repos, record_seen_repos
 from time_window import compute_daily_window
 
 
@@ -65,23 +65,27 @@ def test_daily_dry_run_and_no_email_without_env(tmp_path):
     report = _sample_daily_payload(manifest["window"])
     (tmp_path / "cache/2026-11-28/report.json").write_text(json.dumps(report, ensure_ascii=False))
 
-    # Dry-run succeeds without .env and does NOT archive into reports/ or touch seen_repos
+    # Dry-run succeeds without .env and does NOT archive into reports/ or write seen_repos.json
     code, out = run_daily_finalize(tmp_path, "2026-11-28", tmp_path / ".env", dry_run=True, no_email=False)
     assert code == 0
+    dry_payload = json.loads(out)
+    assert dry_payload["advisory_warnings"] == []
     assert (tmp_path / "cache/2026-11-28/preview.html").exists()
     assert (tmp_path / "cache/2026-11-28/preview.md").exists()
     assert not (tmp_path / "reports/daily/2026-11-28.html").exists()
     assert not (tmp_path / "cache/seen_repos.json").exists()
 
-    # --no-email archives .json, .html, .md bundle and updates seen_repos
+    # --no-email archives .json, .html, .md bundle; cross-day history reads directly from reports/daily/*.json
     code2, _ = run_daily_finalize(tmp_path, "2026-11-28", tmp_path / ".env", dry_run=False, no_email=True)
     assert code2 == 0
     for ext in ("json", "html", "md"):
         assert (tmp_path / f"reports/daily/2026-11-28.{ext}").exists()
-    seen = load_seen_repos(tmp_path)
-    assert "tobi/qmd" in seen["repos"]
-    warnings = check_seen_repos(report, seen, today="2026-11-29")
-    assert len(warnings) == 1 and "advisory" in warnings[0]
+    assert not (tmp_path / "cache/seen_repos.json").exists()
+    history = load_recent_history(tmp_path, "2026-11-29")
+    assert "tobi/qmd" in history["repos"]
+    warnings = check_report_advisories(report, history, today="2026-11-29")
+    assert any("tobi/qmd" in w and "advisory cooldown 30d" in w for w in warnings)
+    assert any("repeat URL+dedup_key" in w for w in warnings)
 
 
 def test_weekly_mixed_inputs_and_clean_zh_labels(tmp_path):
@@ -179,14 +183,182 @@ def test_cleanup_cache_preserves_delivery_state_and_hard_data_snapshot(tmp_path)
     assert (delivery / "send_state.json").exists()
 
 
-def test_seen_repos_monotonic_on_backfill(tmp_path):
-    window = compute_daily_window("2026-11-27", "2026-11-27T07:05:00+08:00", prev_window_end=None)
-    report = _sample_daily_payload(window)
-    record_seen_repos(report, tmp_path, today="2026-11-27")
-    record_seen_repos(report, tmp_path, today="2026-10-01")
-    rec = load_seen_repos(tmp_path)["repos"]["tobi/qmd"]
-    assert rec["first_seen"] == "2026-10-01"
-    assert rec["last_listed"] == "2026-11-27"
+def test_recent_history_backfill_horizon_url_anchors_interviews_and_churn(tmp_path):
+    arch_dir = tmp_path / "reports/daily"
+    arch_dir.mkdir(parents=True)
+
+    # Archive OpenViking on 2026-12-02 and 2026-12-08, plus an interview 18 days before 2026-12-09 (2026-11-21)
+    for day, title, slug, url in (
+        ("2026-12-02", "OpenViking v1", "volcengine/OpenViking", "https://ai.google.dev/gemini-api/docs/changelog#12-02-2026"),
+        ("2026-12-08", "OpenViking v2", "volcengine/OpenViking", "https://ai.google.dev/gemini-api/docs/changelog#12-08-2026"),
+    ):
+        w = compute_daily_window(day, f"{day}T07:05:00+08:00", prev_window_end=None)
+        rep = _sample_daily_payload(w)
+        rep["date"] = day
+        rep["agents"]["tracks"]["team_cloud"][0]["product"] = "Cindy"
+        rep["agents"]["tracks"]["team_cloud"][0]["source_url"] = f"https://github.com/makecindy/cindy/releases/tag/{day}"
+        rep["agents"]["tracks"]["team_cloud"][0]["dedup_key"] = f"cindy-{day}"
+        rep["infra_practice"]["items"][0]["repo_slug"] = slug
+        rep["infra_practice"]["items"][0]["title"] = title
+        rep["infra_practice"]["items"][0]["source_url"] = url
+        rep["infra_practice"]["items"][0]["dedup_key"] = f"ov-{day}"
+        (arch_dir / f"{day}.json").write_text(json.dumps(rep, ensure_ascii=False))
+
+    # Add 2 more archived days for Cindy (12-03, 12-04) so 12-05 sees 3 distinct days in last 7d
+    for day in ("2026-12-03", "2026-12-04"):
+        w = compute_daily_window(day, f"{day}T07:05:00+08:00", prev_window_end=None)
+        rep = _sample_daily_payload(w)
+        rep["date"] = day
+        rep["agents"]["tracks"]["team_cloud"][0]["product"] = "Cindy"
+        rep["agents"]["tracks"]["team_cloud"][0]["source_url"] = f"https://github.com/makecindy/cindy/releases/tag/{day}"
+        rep["agents"]["tracks"]["team_cloud"][0]["dedup_key"] = f"cindy-{day}"
+        rep["infra_practice"]["items"] = []
+        (arch_dir / f"{day}.json").write_text(json.dumps(rep, ensure_ascii=False))
+
+    # Archive an interview on 2026-11-21 (18d before 2026-12-09 -> inside 21d interview horizon, outside 14d event horizon)
+    w_old = compute_daily_window("2026-11-21", "2026-11-21T07:05:00+08:00", prev_window_end=None)
+    rep_old = _sample_daily_payload(w_old)
+    rep_old["date"] = "2026-11-21"
+    rep_old["agents"]["tracks"]["team_cloud"] = []
+    rep_old["infra_practice"]["items"] = []
+    rep_old["signals_takeaways"]["interviews"] = [
+        {
+            "person": "Jane Doe",
+            "org": "Lab",
+            "title": "Long-horizon Agent Interview",
+            "core_views": ["view 1"],
+            "source_name": "X",
+            "source_url": "https://twitter.com/OpenRouter/status/999?utm_source=digest",
+            "published_at": "2026-11-20",
+            "dedup_key": "interview-jane",
+        }
+    ]
+    (arch_dir / "2026-11-21.json").write_text(json.dumps(rep_old, ensure_ascii=False))
+
+    # Dry-run draft in cache/2026-12-04 must NOT pollute archived history
+    (tmp_path / "cache/2026-12-04").mkdir(parents=True)
+    (tmp_path / "cache/2026-12-04/report.json").write_text('{"invalid": true}')
+
+    # Backfill check on 2026-12-05 sees 12-02 (3d ago) and NEVER leaks future 12-08
+    hist_05 = load_recent_history(tmp_path, "2026-12-05")
+    assert "2026-12-08" not in hist_05["scanned_dates"]
+    assert repo_seen_within_cooldown("volcengine/OpenViking", hist_05, target_date="2026-12-05") == ("2026-12-02", 3)
+
+    # URL canonicalization preserves changelog fragments while normalizing twitter.com -> x.com and dropping utm_* & X share params
+    assert canonicalize_url("https://ai.google.dev/gemini-api/docs/changelog#12-02-2026") != canonicalize_url(
+        "https://ai.google.dev/gemini-api/docs/changelog#12-08-2026"
+    )
+    assert canonicalize_url("https://twitter.com/OpenRouter/status/999?utm_source=digest") == canonicalize_url(
+        "https://x.com/openrouter/status/999/?s=20&t=abc123"
+    )
+    # Duplicate query keys preserve relative value order (stable sort by key only)
+    assert canonicalize_url("https://example.com/q?a=1&a=2") != canonicalize_url("https://example.com/q?a=2&a=1")
+
+    # Corrupted (non-UTF-8) or malformed-list archive files are skipped without breaking history loading
+    (arch_dir / "2026-12-01.json").write_bytes(b"\xff\xfe\x00bad")
+    (arch_dir / "2026-11-30.json").write_text(json.dumps({"infra_practice": {"items": 123}, "models": {"items": "bad"}}))
+    hist_resilient = load_recent_history(tmp_path, "2026-12-05")
+    assert "2026-12-01" in hist_resilient["unreadable_dates"]
+    assert "2026-12-02" in hist_resilient["scanned_dates"]
+
+    # Draft on 2026-12-05 citing a NEW changelog anchor does not false-alarm URL, but flags Cindy 3d churn + OpenViking repo
+    w05 = compute_daily_window("2026-12-05", "2026-12-05T07:05:00+08:00", prev_window_end=None)
+    draft05 = _sample_daily_payload(w05)
+    draft05["date"] = "2026-12-05"
+    draft05["agents"]["tracks"]["team_cloud"][0]["product"] = "Cindy"
+    draft05["agents"]["tracks"]["team_cloud"][0]["source_url"] = "https://github.com/makecindy/cindy/releases/tag/2026-12-05"
+    draft05["agents"]["tracks"]["team_cloud"][0]["dedup_key"] = "cindy-2026-12-05"
+    draft05["infra_practice"]["items"][0]["repo_slug"] = "volcengine/OpenViking"
+    draft05["infra_practice"]["items"][0]["source_url"] = "https://ai.google.dev/gemini-api/docs/changelog#12-05-2026"
+    draft05["infra_practice"]["items"][0]["dedup_key"] = "ov-2026-12-05"
+    adv05 = check_report_advisories(draft05, hist_05, today="2026-12-05")
+    assert any("volcengine/OpenViking" in w and "3d ago on 2026-12-02" in w for w in adv05)
+    assert any("high-frequency product Cindy" in w and "3 distinct days" in w for w in adv05)
+    assert not any("repeat URL" in w for w in adv05)
+
+    # Draft on 2026-12-09 repeating the 2026-11-21 interview via x.com normalized URL triggers 21d advisory
+    hist_09 = load_recent_history(tmp_path, "2026-12-09")
+    w09 = compute_daily_window("2026-12-09", "2026-12-09T07:05:00+08:00", prev_window_end=None)
+    draft09 = _sample_daily_payload(w09)
+    draft09["date"] = "2026-12-09"
+    draft09["agents"]["tracks"]["team_cloud"] = []
+    draft09["infra_practice"]["items"] = []
+    draft09["signals_takeaways"]["interviews"] = [
+        {
+            "person": "Jane Doe",
+            "org": "Lab",
+            "title": "Long-horizon Agent Interview (repost)",
+            "core_views": ["view 1"],
+            "source_name": "X",
+            "source_url": "https://x.com/openrouter/status/999",
+            "published_at": "2026-11-20",
+            "dedup_key": "interview-jane-new-key",
+        }
+    ]
+    adv09 = check_report_advisories(draft09, hist_09, today="2026-12-09")
+    assert any("repeat URL in interviews" in w and "2026-11-21" in w and "18d ago" in w for w in adv09)
+
+
+def test_weekly_init_ignores_unarchived_cache_draft_for_archived_md_or_missing(tmp_path):
+    (tmp_path / "reports/daily").mkdir(parents=True)
+    (tmp_path / "reports/daily/2026-11-27.md").write_text("# Archived MD")
+    # Unarchived cache drafts for both 11-27 (which has archived MD) and 11-26 (draft only)
+    (tmp_path / "cache/2026-11-27").mkdir(parents=True)
+    (tmp_path / "cache/2026-11-27/report.json").write_text('{"draft": true}')
+    (tmp_path / "cache/2026-11-26").mkdir(parents=True)
+    (tmp_path / "cache/2026-11-26/report.json").write_text('{"draft": true}')
+
+    code, mpath = run_weekly_init(tmp_path, "2026-11-28", "2026-11-28T08:00:00+08:00")
+    assert code == 0
+    manifest = json.loads(open(mpath).read())
+    by_day = {d["date"]: d for d in manifest["days"]}
+    assert by_day["2026-11-27"]["kind"] == "md_fallback"
+    assert by_day["2026-11-27"]["path"].endswith("reports/daily/2026-11-27.md")
+    assert by_day["2026-11-26"]["kind"] == "missing"
+    assert by_day["2026-11-26"]["path"] is None
+
+
+def test_weekly_finalize_email_delivery_succeeds_cleanly(tmp_path, monkeypatch):
+    import report_runner
+    from send_state import delivery_attempt
+
+    (tmp_path / ".env").write_text("GMAIL_USER=u@example.com\nGMAIL_APP_PASSWORD=p\nREPORT_RECIPIENTS=r@example.com\n")
+    (tmp_path / "reports/daily").mkdir(parents=True)
+    (tmp_path / "reports/daily/2026-11-28.json").write_text('{"version":"2.0"}')
+    assert run_weekly_init(tmp_path, "2026-11-28", "2026-11-28T08:00:00+08:00")[0] == 0
+
+    weekly_payload = {
+        "version": "2.0",
+        "type": "weekly",
+        "week_start": "2026-11-22",
+        "week_end": "2026-11-28",
+        "generated_at": "2026-11-28T08:10:00+08:00",
+        "source_days": {
+            "used": ["2026-11-28"],
+            "missing": ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"],
+            "fallback_md": [],
+        },
+        "coverage_note": "本周汇总。",
+        "weekly_themes": [{"theme": "T", "synthesis": "S", "key_events": ["E"]}],
+        "models_update": [],
+        "agent_tracks": {k: {"headline_trend": "", "updates": []} for k in ("team_cloud", "super_agent", "personal_agent", "coding_agent", "infra_practice")},
+        "deep_reads": [],
+        "next_week_focus": {"risks": [], "next_actions": []},
+    }
+    (tmp_path / "cache/weekly/2026-11-28/report.json").write_text(json.dumps(weekly_payload, ensure_ascii=False))
+
+    def fake_send(_root, html_path, subject, _env, sdir, skey):
+        with delivery_attempt(sdir, skey, subject, html_path.read_bytes(), "u@example.com", ["r@example.com"]) as att:
+            att.record_result({"r@example.com": "accepted"}, retries=0, error=None, smtp_codes={"r@example.com": 250})
+        return 0, json.dumps({"outcome": "sent", "code": 0})
+
+    monkeypatch.setattr(report_runner, "_send_mail", fake_send)
+    code, out = run_weekly_finalize(tmp_path, "2026-11-28", tmp_path / ".env", dry_run=False, no_email=False)
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["mode"] == "delivered"
+    assert payload["email"] == "sent"
+    assert "advisory_warnings" not in payload
 
 
 def test_archive_bundle_rolls_back_on_partial_replace_failure(tmp_path, monkeypatch):
@@ -441,6 +613,7 @@ def test_prefetch_archived_protection_and_force_isolation(tmp_path, monkeypatch)
     assert not (today_cache / "hard_data_delta.json").exists()
     digest_text = open(out_path, encoding="utf-8").read()
     assert "8.0 → 6.0 USD/Mtok (-25.00%)" in digest_text
+    assert "## 七、近期已报道索引" in digest_text
 
 
 def test_partial_delivery_resumes_archived_html_across_template_change(tmp_path, monkeypatch):

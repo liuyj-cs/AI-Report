@@ -30,12 +30,16 @@ description: 生成 AI 行业晨报或周报（v2.0）。首要聚焦云端与�
 ```
 - 并发抓取 `sources/whitelist.yaml` 中的 RSS、Markdown Changelog、GitHub Releases（自动过滤每日 canary/nightly 构建标签）、HuggingFace 组织、AI HOT 分页 API、HN Top 50、HN Show HN、OpenRouter 核心路由模型池报价与网页更新源，并自动生成 `hard_data_delta.json`。
 - 若当日 `reports/daily/{date}.json` 已正式归档，脚本默认拒绝覆盖证据；确需重抓对比时加 `--force`（会另存到 `cache/{date}/reprefetch-*/` 子目录，不破坏已归档快照与差分）。
-- **逐级通读 `cache/{date}/prefetch_digest.md`**：先读第一级「窗口内精确命中」与第二级「近 7 日/14 日待核实候选与新锐仓库」，再看核心路由报价差分摘要。
+- **逐级通读 `cache/{date}/prefetch_digest.md`**：先读「直连官方源窗口内命中」「聚合与社区线索（非一手首发时刻）」与「近 7 日日期候选、14 日工程长文与榜单新锐」，对照「近期已报道索引」排重，再看「核心路由模型池 OpenRouter 报价变动摘要」。
 
 ### Step 3：补充检索与一跳官方核实
-1. 对 `prefetch_digest.md` 第三级列出的**需主动检索补位清单**（含 `search_only` 重点观察产品如 Superconductor、Perplexity Teammates、Lindy、Factory、飞书/钉钉企业 Agent，以及限流、空壳、仅月份精度或无日期网页源），逐项执行对应 `fallback_query`（结合条目附带的 `focus_note` 关注重点核查）。
-2. 逐组执行第四级的 **开放搜索词（含早期初创黑马首发雷达 `dark_horse_launches`）**，补齐白名单之外刚露头的多人云工作区、团队协作与安全合规动态。
-3. **一跳核实原则**：若高信号线索来自聚合流（如 AI HOT 的 `inferred` 发现时间、HN、媒体或社交帖），顺链接追一跳官网公告、Changelog 或 GitHub Release 核实真实发布时间、版本号与可用范围后再入正稿；同产品同日连发小补丁（如 `v0.16.6` 与 `v0.16.7`）合并为一张卡片综合解读。
+1. 对 `prefetch_digest.md`「覆盖不全 / 重点追踪需搜索兜底清单」列出的**需主动检索补位项**（含 `search_only` 重点观察产品如 Superconductor、Perplexity Teammates、Lindy、Factory、飞书/钉钉企业 Agent，以及限流、空壳、仅月份精度或无日期网页源），逐项执行对应 `fallback_query`（结合条目附带的 `focus_note` 关注重点核查）。
+2. 逐组执行「开放搜索词（含早期黑马首发雷达 `dark_horse_launches`）」，补齐白名单之外刚露头的多人云工作区、团队协作与安全合规动态。
+3. **一跳核实原则（区分发帖/修订时间与真实首发里程碑）**：
+   - 聚合与社区线索（AI HOT、HN、Show HN、X/Twitter、媒体转述）的时间戳只是**发帖/提交/收录时刻**，GitHub `repo_pushed`、Atom `atom_updated`、HuggingFace `model_modified` 等亦可能因修文档刷新——**绝不等于产品或功能在窗口内首发**。
+   - 凡来自聚合流、厂商 DevRel/员工科普或倒数日连载（如 `Advent of ...`、教程/技巧帖、`tip` 类条目）以及二次转述大号的线索，入正稿前必须追一跳一手来源（官网公告、Changelog、GitHub Release、论文页或厂商官方首发帖），核实**拟写具体变化的真实发生日期**（首次上线日期或窗口内新的版本/GA/扩区/定价/实证里程碑）。
+   - 若功能首发早于锁定窗口且窗口内无实质新变化，**直接剔除**（亦不降级塞入 `infra_practice` 或 `watchlist`）；严禁把社媒发帖时刻拼接到无日期帮助文档上冒充窗口内首发。
+   - 核实到一手来源后，正稿 `source_url` 与 `published_at` 须改填一手链接与一手真实时间（厂商官方账号确为唯一首发源时除外）；仍处于 `infra_practice`（14 天）或 `interviews`（21 天）窗口内的近期论文/工程文/访谈，按其真实发表日期归档，不写成当日首发。同产品同日连发小补丁（如 `v0.16.6` 与 `v0.16.7`）合并为一张卡片综合解读。
 
 ### Step 4：编辑筛选与撰写 `cache/{date}/report.json`
 对照 `sources/profile.yaml` 的主次轴与双决策视角做编辑判断，严格遵守 `schemas/daily_v2.schema.json`（`version: "2.0"`）：
@@ -46,7 +50,8 @@ description: 生成 AI 行业晨报或周报（v2.0）。首要聚焦云端与�
    - `models.market_deltas` 中 `kind="delta"` 必须精确对应 `hard_data_delta.json` 中 `status="changed"` 的记录；无基线或口径刚切换（`basis_changed`）只能写 `kind="snapshot"`，严禁无基线写“上升/下降”。
    - `infra_practice` 可放宽至 14 天内新近工程文章或高价值项目；`interviews` 可放宽至 21 天内首次发现的重要访谈。
 
-2. **版面顺序与选编纪律（Agent 优先、中美主干、不凑数）**：
+2. **版面顺序与选编纪律（Agent 优先、中美主干、增量去重、不凑数）**：
+   - **跨日增量去重与高频收敛**：写稿前对照 `prefetch_digest.md`「近期已报道索引」，演练时审阅 `finalize-daily --dry-run` 输出的 `advisory_warnings`；同一事件被二手媒体或大号换链延后转述直接跳过，首页 `highlights`、`actions` 与 `watchlist` 亦不得把旧闻或已淘汰回顾重新带回正稿。若确有跨日实质新进展（如 Preview→GA、监管升级、新独立基准），正文首句点明相对前次报道的增量变化。全赛道高频发版项目的常规小补丁与日常 beta 修补按 `sources/profile.yaml` 的 `exclude_noise` 收敛，不逐日刷屏。
    - **今日核心判断（`highlights`，1–3 条）**：日常默认优先提炼**云端、团队协作与个人 Agent** 的关键突破及全司 Token 路由大事；仅当中美一线实验室发布换代旗舰模型（如 GPT / Claude / Gemini / DeepSeek / Qwen 代际更新）时由模型居首。平淡日写 1–2 条即可。
    - **一、Agent 产品演进（`agents.tracks`，首屏第一大节）**：
      - `team_cloud`（团队协作与云端 Agent，头号重点）：多人同会话/共享云盘、后台常驻定时与事件任务、多底层 Agent 控制面（如 Omnigent / Superconductor / Warp Oz）、审批阻塞与接管、跨部门业务流协同（如 Gumloop / Lindy）、权限隔离与席位/积分拆账；
@@ -58,7 +63,7 @@ description: 生成 AI 行业晨报或周报（v2.0）。首要聚焦云端与�
      - 聚焦**美国（OpenAI / Anthropic / Google / xAI）与中国（DeepSeek / Qwen / Kimi / GLM / 豆包 Seed / 混元 / MiniMax）**前沿实验室主干进展；主力模型且有完整对比数据时设 `tier="major"` 附 `benchmarks` 表，其余用 `tier="brief"`。
      - **严控非中美区域模型（`region="Other"`）**：常规地方语种或训练计划一律不入正卡；仅当出现新架构范式且显著改变路由成本（如零输出 Token 决策模型）或登顶全球主流榜单时例外收录。
      - **报价解读去伪存真**：区分闭源官方调价与开源权重在 OpenRouter 上的第三方聚合商地板价波动，未核实厂商官方 API 降价前不得将聚合挂单跳变定性为官方降价。
-   - **三、Agent 底座、记忆与工程实践（`infra_practice`）**：聚焦可迁移到云 Agent 平台的沙箱隔离（如 E2B / Daytona）、团队与个人记忆、MCP/A2A 协议、防破坏快照与在线等价性验证（30 天内 `seen_repos.json` 已录仓库仅在重大新版本时保留）。
+   - **三、Agent 底座、记忆与工程实践（`infra_practice`）**：聚焦可迁移到云 Agent 平台的沙箱隔离（如 E2B / Daytona）、团队与个人记忆、MCP/A2A 协议、防破坏快照与在线等价性验证（30 天内正式归档已录仓库仅在重大新版本时保留）。
    - **四、风险合规、观点与可试启示（`signals_takeaways`）**：高危安全/供应链/数据主权风险、一线负责人实战访谈，以及 **0–2 条**高含金量行动启示（平淡日留空 `[]`，禁止凑满 4 条或复读前文），在标题或正文中明确区分 **【对内提效与网关治理】** 与 **【对外云/协作产品借鉴】**。
    - **空板块与 `watchlist`**：空板块和空赛道保留 `[]` 由渲染器自动隐藏；高关注但暂缺一手实锤的线索放进 `watchlist`（0–4 条）。
 
@@ -82,9 +87,9 @@ description: 生成 AI 行业晨报或周报（v2.0）。首要聚焦云端与�
    ```bash
    .venv/bin/python skills/ai-daily-report/scripts/report_runner.py init-weekly --end-date {YYYY-MM-DD} --now {ISO8601}
    ```
-   读入 `cache/weekly/{end_date}/manifest.json` 列出的 7 日素材（优先 `.json`，缺 JSON 时降级参考已有 `.md`；首屏头部会自动展示纳入日与缺失日）。若存在缺失日，用定向周级检索补查重点模型、协作/云 Agent 与初创黑马发布并完成一跳核实。
+   读入 `cache/weekly/{end_date}/manifest.json` 列出的 7 日正式归档素材（优先 `reports/daily/*.json`，缺 JSON 时降级参考正式 `.md` 或钉钉归档 `.md`，不读未归档缓存草稿；首屏头部会自动展示纳入日与缺失日）。若存在缺失日，用定向周级检索补查重点模型、协作/云 Agent 与初创黑马发布并完成一跳核实。
 2. **战略综合与重点产品深拆（严禁写成 7 日流水账缩印版）**：
-   - 从一周素材中提炼 **8–12 个真正影响内部提效落地、网关路由选型或对外云 Agent 产品设计的关键变化**（稀薄周允许少于 8 条），撰写 `cache/weekly/{end_date}/report.json`（遵循 `schemas/weekly_v2.schema.json`）：
+   - 从一周素材中提炼 **8–12 个真正影响内部提效落地、网关路由选型或对外云 Agent 产品设计的关键变化**（稀薄周允许少于 8 条），对拟升级进 `weekly_themes`、`agent_tracks`、`deep_reads` 或 `risks` 的条目复核其原始发布里程碑与一手来源（不仅限于社媒链接，也包括引用无日期帮助页的日报条目），剔除旧功能回顾或跨日重复包装，撰写 `cache/weekly/{end_date}/report.json`（遵循 `schemas/weekly_v2.schema.json`）：
      - `weekly_themes`（1–3 条）：围绕具体决策命题归纳跨产品共性趋势；
      - `agent_tracks`（排在模型之前的主舞台）：`headline_trend` 按核心产品机制横向对比（如后台常驻触发、共享产物、阻塞审批、多底层控制面），而非逐家罗列；
      - `deep_reads`（1–3 篇，对应「本周产品深拆与工程借鉴」）：**优先挑选 1–2 家本周高信号或重点跟踪的云/协作/黑马产品（如 Superconductor、Omnigent、Kortix、Dust、Warp Oz、Gumloop、Cindy 等）做产品机制深拆**，在 `summary` 与 `engineering_takeaway` 中讲清四点：① 切入场景与协作工作流；② 云沙箱/多智能体/接管运行机制；③ 商业化计费与毛利控制；④ 对公司内部提效与外部产品化的直接借鉴（重大工程复盘可并列入选）；

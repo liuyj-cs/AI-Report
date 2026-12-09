@@ -19,7 +19,7 @@ from archive import archive_bundle, cleanup_cache
 from hard_data import compute_hard_data_delta, find_previous_snapshot, load_snapshot
 from prefetch import format_prefetch_digest, run_prefetch
 from render import render_bundle
-from seen_repos import check_seen_repos, load_seen_repos, record_seen_repos
+from report_history import check_report_advisories, load_recent_history
 from send_state import SendStateError, already_sent, atomic_write_json, load_send_state, locked_ledger, record_delivery_result
 from time_window import SHANGHAI, compute_daily_window, parse_aware_shanghai, rolling_week_dates
 from validate import validate_daily, validate_weekly
@@ -375,7 +375,7 @@ def run_daily_prefetch(project_root: Path, target_date: str, *, force: bool = Fa
 
     whitelist = _load_yaml(SOURCES_DIR / "whitelist.yaml")
     raw_payload, snapshot = run_prefetch(whitelist, manifest["window"], target_date)
-    seen_repos = load_seen_repos(project_root)
+    recent_history = load_recent_history(project_root, target_date)
 
     with locked_ledger(manifest_path):
         if archived_report.exists():
@@ -417,7 +417,7 @@ def run_daily_prefetch(project_root: Path, target_date: str, *, force: bool = Fa
                 whitelist,
                 target_date,
                 hard_data_deltas=isolated_deltas,
-                seen_repos=seen_repos,
+                recent_history=recent_history,
             )
             digest_path = isolated_dir / "prefetch_digest.md"
             digest_path.write_text(digest_md, encoding="utf-8")
@@ -456,7 +456,7 @@ def run_daily_prefetch(project_root: Path, target_date: str, *, force: bool = Fa
             whitelist,
             target_date,
             hard_data_deltas=deltas_for_digest,
-            seen_repos=seen_repos,
+            recent_history=recent_history,
         )
         digest_path = cache_dir / "prefetch_digest.md"
         digest_path.write_text(digest_md, encoding="utf-8")
@@ -510,8 +510,9 @@ def run_daily_finalize(
             if errors:
                 return 1, "\n".join(errors)
 
-            seen_warnings = check_seen_repos(report, load_seen_repos(project_root), today=target_date)
-            for warn in seen_warnings:
+            recent_history = load_recent_history(project_root, target_date)
+            advisory_warnings = check_report_advisories(report, recent_history, today=target_date)
+            for warn in advisory_warnings:
                 _append_run_log(run_log, f"ADVISORY {warn}")
 
             if dry_run:
@@ -519,7 +520,15 @@ def run_daily_finalize(
                 _append_run_log(run_log, f"{_now_shanghai_iso()} PREVIEW html={html_path.name} md={md_path.name} ok")
                 _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (dry-run)")
                 _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=dry_run")
-                return 0, json.dumps({"mode": "dry_run", "html": str(html_path), "md": str(md_path)}, ensure_ascii=False)
+                return 0, json.dumps(
+                    {
+                        "mode": "dry_run",
+                        "html": str(html_path),
+                        "md": str(md_path),
+                        "advisory_warnings": advisory_warnings,
+                    },
+                    ensure_ascii=False,
+                )
 
             if no_email:
                 html_path, md_path = render_bundle(report, output_dir=cache_dir, stem="report")
@@ -531,12 +540,18 @@ def run_daily_finalize(
                     md_path=md_path,
                     project_root=project_root,
                 )
-                record_seen_repos(report, project_root, today=target_date)
                 cleanup_cache(project_root)
                 _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
                 _append_run_log(run_log, f"{_now_shanghai_iso()} EMAIL skipped (no-email)")
                 _append_run_log(run_log, f"{_now_shanghai_iso()} END daily status=ok")
-                return 0, json.dumps({"mode": "no_email", **{k: str(v) for k, v in archived.items()}}, ensure_ascii=False)
+                return 0, json.dumps(
+                    {
+                        "mode": "no_email",
+                        "advisory_warnings": advisory_warnings,
+                        **{k: str(v) for k, v in archived.items()},
+                    },
+                    ensure_ascii=False,
+                )
 
             state_dir = _resolve_delivery_state_dir(project_root, "daily", target_date, cache_dir)
             reused = _should_reuse_pending_archived_bundle(project_root, "daily", target_date, report, state_dir)
@@ -553,7 +568,6 @@ def run_daily_finalize(
                     md_path=md_path,
                     project_root=project_root,
                 )
-                record_seen_repos(report, project_root, today=target_date)
                 cleanup_cache(project_root)
                 _append_run_log(run_log, f"{_now_shanghai_iso()} ARCHIVE reports/daily/{target_date}.{{json,html,md}} ok")
         mail_code, mail_msg, delivery_result = _deliver_mail(
@@ -587,6 +601,7 @@ def run_daily_finalize(
             "sent_html_sha256": delivery_result.get("sent_html_sha256"),
             "current_html_sha256": delivery_result.get("current_html_sha256"),
             "delivery_result": str(state_dir / "delivery_result.json"),
+            "advisory_warnings": advisory_warnings,
             **{k: str(v) for k, v in archived.items()},
         },
         ensure_ascii=False,
@@ -599,13 +614,10 @@ def run_weekly_init(project_root: Path, end_date: str, now_iso: str) -> tuple[in
     sources: list[dict[str, Any]] = []
     for day in days:
         json_arch = project_root / "reports" / "daily" / f"{day}.json"
-        json_cache = project_root / "cache" / day / "report.json"
         md_arch = project_root / "reports" / "daily" / f"{day}.md"
         md_dingtalk = project_root / "reports" / "dingtalk" / day / "report.md"
         if json_arch.exists():
             sources.append({"date": day, "kind": "json", "path": str(json_arch)})
-        elif json_cache.exists():
-            sources.append({"date": day, "kind": "json", "path": str(json_cache)})
         elif md_arch.exists():
             sources.append({"date": day, "kind": "md_fallback", "path": str(md_arch)})
         elif md_dingtalk.exists():
