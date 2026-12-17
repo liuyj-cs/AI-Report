@@ -244,3 +244,30 @@ def test_hard_data_basis_changed_cutover_and_cache_price_fields():
     assert by_key[("minimax/minimax-m3.1-flash", "input_price_per_mtok")]["delta"] is None
     assert by_key[("openai/gpt-6.2-astra", "cache_read_price_per_mtok")]["status"] == "changed"
     assert by_key[("openai/gpt-6.2-astra", "cache_read_price_per_mtok")]["change_pct"] == -50.0
+
+
+def test_validate_daily_allows_optional_takeaway_and_five_highlights():
+    window = compute_daily_window("2026-11-28", "2026-11-28T07:06:14+08:00", prev_window_end=None)
+    manifest = {"version": "2.0", "date": "2026-11-28", "window": window}
+    report = _sample_daily(window)
+    report["highlights"] = [
+        {"point": f"要点 {idx}", "detail": f"事实说明 {idx}。", "ref_url": f"https://example.test/{idx}"}
+        for idx in range(1, 6)
+    ]
+    report["models"]["items"][0].pop("takeaway")
+    report["agents"]["tracks"]["team_cloud"][0]["takeaway"] = ""
+    report["infra_practice"]["items"] = [
+        {
+            "title": "QMD 混合检索",
+            "category": "memory_context",
+            "summary": "本地 Markdown 混合检索。",
+            "source_name": "GitHub",
+            "source_url": "https://github.com/tobi/qmd",
+            "dedup_key": "tobi-qmd-no-takeaway",
+        }
+    ]
+    assert validate_daily(report, manifest=manifest, hard_data_deltas=[]) == []
+
+    report["highlights"].append({"point": "第 6 条", "detail": "超过上限。", "ref_url": "https://example.test/6"})
+    errs = validate_daily(report, manifest=manifest, hard_data_deltas=[])
+    assert any("schema.highlights" in e and "too long" in e for e in errs)

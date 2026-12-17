@@ -132,6 +132,8 @@ def test_complex_render_html_md_outline_and_dingtalk_strict_validation(tmp_path)
     html_headings = _extract_html_headings(html_text)
     md_headings = _extract_md_headings(md_text)
     assert html_headings == md_headings
+    assert (2, "今日要点") in md_headings
+    assert "今日核心判断" not in html_text and "今日核心判断" not in md_text
     assert md_text.index("## 一、Agent 产品演进") < md_text.index("## 二、模型与算力定价")
     assert html_text.index("一、Agent 产品演进") < html_text.index("二、模型与算力定价")
 
@@ -385,3 +387,56 @@ def test_mobile_email_template_structure_guards(tmp_path):
         for row in rows:
             labels = [span.get_text() for span in row.select("td > span.cell-label")]
             assert labels == expected_labels
+
+
+def test_daily_optional_takeaway_omits_empty_labels_cleanly(tmp_path):
+    report = _complex_daily()
+    # Omit takeaway on agents, set empty string on models, whitespace-only on infra_practice
+    report["agents"]["tracks"]["team_cloud"][0].pop("takeaway")
+    report["models"]["items"][0]["takeaway"] = ""
+    report["infra_practice"]["items"][0]["takeaway"] = "   "
+
+    html_path, md_path = render_bundle(report, output_dir=tmp_path, stem="no-takeaway")
+    html_text = html_path.read_text(encoding="utf-8")
+    md_text = md_path.read_text(encoding="utf-8")
+
+    assert 'class="takeaway"' not in html_text
+    for label in ("启示：", "判断：", "启发："):
+        assert label not in html_text
+        assert label not in md_text
+    assert "\n\n\n" not in md_text
+
+    html_headings = _extract_html_headings(html_text)
+    assert html_headings == _extract_md_headings(md_text)
+    blocks_payload = {
+        "success": True,
+        "hasMore": False,
+        "blocks": [
+            {"blockType": "heading", "element": {"heading": {"level": f"heading-{lvl}", "text": txt}}}
+            for lvl, txt in html_headings
+        ],
+    }
+    validate_heading_outline(html_path, blocks_payload)
+    validate_readback_text(md_path, {"success": True, "markdown": md_text})
+
+    # Stale heading title in DingTalk readback must fail outline verification
+    stale_blocks = json.loads(json.dumps(blocks_payload))
+    for blk in stale_blocks["blocks"]:
+        if blk["element"]["heading"]["text"] == "今日要点":
+            blk["element"]["heading"]["text"] = "今日核心判断"
+    with pytest.raises(ValueError, match="heading outline differs"):
+        validate_heading_outline(html_path, stale_blocks)
+
+    # Mixed cards: cards with non-empty takeaway render trimmed text, cards without omit it
+    report["models"]["items"][0]["takeaway"] = "  只保留具体成本与选型结论。  "
+    html_mixed, md_mixed = render_bundle(report, output_dir=tmp_path, stem="mixed-takeaway")
+    html_mixed_text = html_mixed.read_text(encoding="utf-8")
+    md_mixed_text = md_mixed.read_text(encoding="utf-8")
+    assert '<p class="takeaway">判断：只保留具体成本与选型结论。</p>' in html_mixed_text
+    assert "**判断：** 只保留具体成本与选型结论。" in md_mixed_text
+    assert "启示：" not in html_mixed_text and "启发：" not in html_mixed_text
+
+    # Dropping a present takeaway line from DingTalk readback must fail full-text verification
+    dropped_takeaway_md = md_mixed_text.replace("**判断：** 只保留具体成本与选型结论。\n\n", "")
+    with pytest.raises(ValueError, match="differs from final Markdown"):
+        validate_readback_text(md_mixed, {"success": True, "markdown": dropped_takeaway_md})

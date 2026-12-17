@@ -158,8 +158,8 @@
     <div class="meta">{{ report.date }} · 窗口 {{ report.window.start[:16].replace('T', ' ') }} ~ {{ report.window.end[:16].replace('T', ' ') }}</div>
   </header>
 
-  <section class="highlights" aria-label="今日核心判断">
-    <h2>今日核心判断</h2>
+  <section class="highlights" aria-label="今日要点">
+    <h2>今日要点</h2>
     <ul>
       {% for h in report.highlights %}
       <li><strong>{{ h.point }}</strong>：{{ h.detail }}{% if h.ref_url %} <a href="{{ h.ref_url }}">原文</a>{% endif %}</li>
@@ -202,7 +202,8 @@
       </div>
       <h4>{{ item.title }}</h4>
       <p>{{ item.summary }}</p>
-      <p class="takeaway">启示：{{ item.takeaway }}</p>
+      {% set tk = (item.takeaway or "") | trim %}
+      {% if tk %}<p class="takeaway">启示：{{ tk }}</p>{% endif %}
       <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
     </article>
     {% endfor %}
@@ -222,7 +223,8 @@
       </div>
       <h3>{{ item.title }}</h3>
       <p>{{ item.summary }}</p>
-      <p class="takeaway">判断：{{ item.takeaway }}</p>
+      {% set tk = (item.takeaway or "") | trim %}
+      {% if tk %}<p class="takeaway">判断：{{ tk }}</p>{% endif %}
       {% if item.benchmarks %}
       <h4>核心评测与定价对照</h4>
       <p class="conditions">口径：{{ item.benchmarks.conditions }}{% if item.benchmarks.pricing %} ｜ 定价：{{ item.benchmarks.pricing }}{% endif %}</p>
@@ -281,7 +283,8 @@
       </div>
       <h3>{{ item.title }}</h3>
       <p>{{ item.summary }}{% if item.stats_note %}（{{ item.stats_note }}）{% endif %}</p>
-      <p class="takeaway">启发：{{ item.takeaway }}</p>
+      {% set tk = (item.takeaway or "") | trim %}
+      {% if tk %}<p class="takeaway">启发：{{ tk }}</p>{% endif %}
       <div class="source-line">{{ item.source_name }} · <a href="{{ item.source_url }}">查看原文</a></div>
     </article>
     {% endfor %}

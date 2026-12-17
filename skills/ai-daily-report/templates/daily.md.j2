@@ -2,7 +2,7 @@
 
 {{ report.date }} · 窗口 {{ report.window.start[:16].replace('T', ' ') }} ~ {{ report.window.end[:16].replace('T', ' ') }}
 
-## 今日核心判断
+## 今日要点
 
 {% for h in report.highlights %}
 - **{{ h.point }}**：{{ h.detail }}{% if h.ref_url %}（[原文]({{ h.ref_url }})）{% endif %}
@@ -28,8 +28,11 @@
 
 {{ item.summary }}
 
-**启示：** {{ item.takeaway }}
+{% set tk = (item.takeaway or "") | trim %}
+{% if tk %}
+**启示：** {{ tk }}
 
+{% endif %}
 来源：[{{ item.source_name }}]({{ item.source_url }})
 
 ---
@@ -48,8 +51,11 @@
 
 {{ item.summary }}
 
-**判断：** {{ item.takeaway }}
+{% set tk = (item.takeaway or "") | trim %}
+{% if tk %}
+**判断：** {{ tk }}
 
+{% endif %}
 {% if item.benchmarks %}
 #### 核心评测与定价对照
 
@@ -87,8 +93,11 @@
 
 {{ item.summary }}{% if item.stats_note %}（{{ item.stats_note }}）{% endif %}
 
-**启发：** {{ item.takeaway }}
+{% set tk = (item.takeaway or "") | trim %}
+{% if tk %}
+**启发：** {{ tk }}
 
+{% endif %}
 来源：[{{ item.source_name }}]({{ item.source_url }})
 
 ---
